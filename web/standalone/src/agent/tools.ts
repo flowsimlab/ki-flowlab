@@ -11,6 +11,7 @@ import { renderItem, yToDoc, type KicadDoc } from "@pcbjam/shared";
 import { applyEdit, editModule, validateEdit, type EditOutcome, type EditRequest } from "@/plugins/edits";
 import { selectItems } from "@/plugins/selection";
 import { getLocalSelection } from "@/wasm/collab/local-selection";
+import { libraryAvailable } from "./library";
 
 export type AgentTool = "pcbnew" | "eeschema";
 
@@ -43,7 +44,8 @@ function countTypes(doc: KicadDoc) {
 export function overview(ydoc: Y.Doc, tool: AgentTool) {
   const doc = yToDoc(ydoc);
   const counts = countTypes(doc);
-  const base = { editor: tool === "pcbnew" ? "PCB editor" : "Schematic editor", units: "mm", topLevelCounts: counts };
+  const base = { editor: tool === "pcbnew" ? "PCB editor" : "Schematic editor", units: "mm", topLevelCounts: counts,
+    kicadLibraries: libraryAvailable() ? "available: use search_library and get_part" : "not published on this site; reuse parts already in the design" };
 
   if (tool === "pcbnew") {
     const nets = new Set<string>();
@@ -103,6 +105,29 @@ export function overview(ydoc: Y.Doc, tool: AgentTool) {
     labels: labels.slice(0, MAX_LIST),
     wires: counts.wire ?? 0,
   };
+}
+
+/** Lib ids whose definitions the schematic already carries. */
+export function schematicLibIds(ydoc: Y.Doc): Set<string> {
+  return new Set(Object.keys(ydocLibSymbols(ydoc)));
+}
+
+/** Net name → code when the board writes numbered nets ((net 3 "GND")); null when nets are by name. */
+export function boardNetCodes(ydoc: Y.Doc): Map<string, number> | null {
+  const doc = yToDoc(ydoc);
+  const codes = new Map<string, number>();
+  let named = false;
+  for (const id of Object.keys(doc.items)) {
+    const it = doc.items[id]!;
+    if (it.parent !== null || !["footprint", "segment", "via", "zone", "arc"].includes(it.type)) continue;
+    const text = renderItem(doc, id);
+    for (const m of text.matchAll(/\(net\s+(\d+\s+)?"((?:[^"\\]|\\.)*)"\)/g)) {
+      if (m[1]) codes.set(m[2]!, Number(m[1]));
+      else named = true;
+    }
+    if (codes.size > 0 || named) break;
+  }
+  return codes.size > 0 ? codes : null;
 }
 
 function ydocLibSymbols(ydoc: Y.Doc): Record<string, unknown> {

@@ -2,9 +2,13 @@ import * as React from "react";
 import type * as Y from "yjs";
 import { Bot, X, Send, Square, Check, SkipForward, KeyRound, RotateCcw, Loader2, ChevronDown, ChevronRight } from "lucide-react";
 import {
-  currentSelection, highlight, overview, prepareEdit, readItems, runEdit,
+  boardNetCodes, currentSelection, highlight, overview, prepareEdit, readItems, runEdit, schematicLibIds,
   type AgentTool, type ProposedEdit,
 } from "./tools";
+import {
+  buildFootprint, describeFootprint, describeSymbol, expandLibSymbols, missingLibSymbols, searchLibrary,
+  type PlaceFootprintArgs,
+} from "./library";
 import type { EditRequest } from "@/plugins/edits";
 
 /**
@@ -87,6 +91,37 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
       signal.addEventListener("abort", () => approvals.current.has(id) && done(false), { once: true });
     });
 
+  async function applyProposed(proposed: ProposedEdit, signal: AbortSignal): Promise<unknown> {
+    if (readOnly) return { error: "This document is read-only." };
+    let edit: EditRequest;
+    try {
+      edit = prepareEdit(proposed, tool);
+    } catch (e) {
+      return { status: "error", error: e instanceof Error ? e.message : String(e) };
+    }
+    let approvalId: number | null = null;
+    if (!autoRef.current) {
+      const { id, ok } = await askApproval(edit, signal);
+      approvalId = id;
+      if (!ok) {
+        patchApproval(id, { state: "skipped" });
+        return { status: "skipped", note: "The user chose not to apply this edit. Ask before trying something similar." };
+      }
+    }
+    try {
+      const r = await runEdit(edit, signal);
+      const summary = `${r.added.length} added, ${r.changed.length} changed, ${r.removed.length} removed`;
+      if (approvalId !== null) patchApproval(approvalId, { state: "applied", note: summary });
+      else push({ kind: "action", text: `${edit.label}: ${summary}`, ok: true });
+      return r;
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (approvalId !== null) patchApproval(approvalId, { state: "failed", note: msg });
+      else push({ kind: "action", text: `${edit.label}: ${msg}`, ok: false });
+      return { status: "error", error: msg };
+    }
+  }
+
   async function execTool(call: ToolCall, signal: AbortSignal): Promise<unknown> {
     let args: Record<string, unknown> = {};
     try {
@@ -118,35 +153,50 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
           return { error: e instanceof Error ? e.message : String(e) };
         }
       }
-      case "edit": {
-        if (readOnly) return { error: "This document is read-only." };
-        let edit: EditRequest;
+      case "search_library": {
+        const kind = args.kind === "footprint" ? "footprint" : "symbol";
+        const query = String(args.query ?? "");
         try {
-          edit = prepareEdit(args as unknown as ProposedEdit, tool);
+          const r = await searchLibrary(query, kind);
+          push({ kind: "action", text: `Searched ${kind}s for "${query}" (${r.results.length} found)`, ok: true });
+          return r;
+        } catch (e) {
+          return { error: e instanceof Error ? e.message : String(e) };
+        }
+      }
+      case "get_part": {
+        const id = String(args.lib_id ?? "");
+        try {
+          const r = args.kind === "footprint" ? await describeFootprint(id) : await describeSymbol(id);
+          push({ kind: "action", text: `Looked up ${id}`, ok: true });
+          return r;
+        } catch (e) {
+          return { error: e instanceof Error ? e.message : String(e) };
+        }
+      }
+      case "place_footprint": {
+        if (tool !== "pcbnew") return { error: "place_footprint works in the PCB editor only." };
+        const a = args as unknown as PlaceFootprintArgs;
+        let sexpr: string;
+        try {
+          sexpr = await buildFootprint(a, boardNetCodes(doc));
         } catch (e) {
           return { status: "error", error: e instanceof Error ? e.message : String(e) };
         }
-        let approvalId: number | null = null;
-        if (!autoRef.current) {
-          const { id, ok } = await askApproval(edit, signal);
-          approvalId = id;
-          if (!ok) {
-            patchApproval(id, { state: "skipped" });
-            return { status: "skipped", note: "The user chose not to apply this edit. Ask before trying something similar." };
+        return applyProposed({ label: a.label || `Place ${a.reference} (${a.lib_id})`, upsert: [sexpr], remove: [] }, signal);
+      }
+      case "edit": {
+        const proposed = args as unknown as ProposedEdit;
+        if (tool === "eeschema") {
+          try {
+            const given = await expandLibSymbols((proposed.libSymbols ?? []).map(String));
+            const auto = await missingLibSymbols((proposed.upsert ?? []).map(String), schematicLibIds(doc), given);
+            proposed.libSymbols = [...given, ...auto];
+          } catch (e) {
+            return { status: "error", error: e instanceof Error ? e.message : String(e) };
           }
         }
-        try {
-          const r = await runEdit(edit, signal);
-          const summary = `${r.added.length} added, ${r.changed.length} changed, ${r.removed.length} removed`;
-          if (approvalId !== null) patchApproval(approvalId, { state: "applied", note: summary });
-          else push({ kind: "action", text: `${edit.label}: ${summary}`, ok: true });
-          return r;
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          if (approvalId !== null) patchApproval(approvalId, { state: "failed", note: msg });
-          else push({ kind: "action", text: `${edit.label}: ${msg}`, ok: false });
-          return { status: "error", error: msg };
-        }
+        return applyProposed(proposed, signal);
       }
       default:
         return { error: `Unknown tool ${call.function.name}` };
@@ -373,6 +423,7 @@ function EntryView({ entry, onDecide }: { entry: Entry; onDecide: (id: number, o
           <div className="text-xs text-muted-foreground">
             {edit.upsert.length} item{edit.upsert.length === 1 ? "" : "s"} to add or change
             {edit.remove.length ? `, ${edit.remove.length} to delete` : ""}
+            {edit.libSymbols?.length ? `, ${edit.libSymbols.length} library symbol${edit.libSymbols.length === 1 ? "" : "s"} added` : ""}
           </div>
           <button type="button" onClick={() => setShowCode((s) => !s)} className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
             {showCode ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Details

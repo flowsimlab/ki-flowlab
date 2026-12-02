@@ -38,15 +38,16 @@ How to work:
 - Each edit call is one undoable step. Keep each edit focused (at most ~50 items) and give it a short label.
 ${tool === "pcbnew"
     ? `- PCB: nets are referenced by name, e.g. (net "GND"); a net must already exist on the board. Tracks are (segment (start x y) (end x y) (width w) (layer "F.Cu") (net "NAME") (uuid "new")). Vias: (via (at x y) (size s) (drill d) (layers "F.Cu" "B.Cu") (net "NAME") (uuid "new")). Pad positions inside a footprint are relative to the footprint's (at x y rot); rotate them by the footprint angle and add its position to get board coordinates.
-- To add a new footprint, prefer copying an existing footprint's full s-expression (read_items) and changing its position, reference and uuids. Only write a footprint from scratch for simple standard packages, and say so.
+- To add a new part, find its footprint with search_library (kind "footprint"), check its pads with get_part, then call place_footprint with the position, reference, value and the net for each pad. Never write a library footprint by hand. If the libraries aren't available, copy an existing footprint from the board instead.
 - Board outline lines go on layer "Edge.Cuts".`
-    : `- Schematic: placed symbols reference library symbols by lib_id. A symbol whose lib_id is not in libSymbolsAvailable needs its full library definition in libSymbols (a (symbol "Lib:Name" …) form). Connect pins with (wire (pts (xy x1 y1) (xy x2 y2)) (stroke (width 0) (type default)) (uuid "new")); wire ends must land exactly on pin ends. Use labels to connect distant pins.
+    : `- Schematic: to add a part, find it with search_library (kind "symbol"), then get_part to learn its pins, then add a (symbol (lib_id "Lib:Name") …) in an edit. Ki-Flow adds the library definition to the schematic for you, so libSymbols is not needed. Set the Footprint property to a real footprint id (search_library kind "footprint") so the PCB can use it. Connect pins with (wire (pts (xy x1 y1) (xy x2 y2)) (stroke (width 0) (type default)) (uuid "new")); wire ends must land exactly on pin ends. Use labels to connect distant pins.
 - Snap schematic coordinates to the 1.27 mm grid.`}
+- Prefer standard KiCad library parts (Device:R, Device:C, Device:LED, Connector:…, Regulator_Linear:…) and their common footprints (Resistor_SMD:R_0603_1608Metric, Capacitor_SMD:C_0603_1608Metric, …).
 - If the editor refuses an edit, read the error, fix the s-expression and try again. Never claim a change was made unless the edit tool reports "applied".
 - Do not delete or rewrite things the user did not ask about. For a big job, outline the steps first, then do them in several edits.
 - When you finish, reply briefly in plain language: what you changed and anything the user should check (for example DRC/ERC, or values you assumed).`;
 
-const TOOLS = [
+const BASE_TOOLS = [
   {
     type: "function",
     function: {
@@ -101,7 +102,7 @@ const TOOLS = [
           label: { type: "string", description: "Short description shown to the user and in Undo, e.g. 'Add GND via near U1'." },
           upsert: { type: "array", items: { type: "string" }, description: "Complete item s-expressions to add or replace." },
           remove: { type: "array", items: { type: "string" }, description: "Uuids of items to delete." },
-          libSymbols: { type: "array", items: { type: "string" }, description: "Schematic only: library symbol definitions needed by new symbols." },
+          libSymbols: { type: "array", items: { type: "string" }, description: "Schematic only, rarely needed: Library:Name ids of symbols to add definitions for (Ki-Flow adds them automatically for new symbols)." },
         },
         required: ["label", "upsert", "remove"],
         additionalProperties: false,
@@ -109,6 +110,66 @@ const TOOLS = [
     },
   },
 ];
+
+const LIB_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "search_library",
+      description: "Search the KiCad symbol or footprint libraries by name. Returns Library:Name ids (footprints also give their pad count). Use short generic words, e.g. 'R 0603', 'USB_C', 'AMS1117', 'LED'.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          kind: { type: "string", enum: ["symbol", "footprint"] },
+        },
+        required: ["query", "kind"],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "get_part",
+      description: "Details of one library part: a symbol's pins (number, name, type, position) and default footprint, or a footprint's pads and courtyard.",
+      parameters: {
+        type: "object",
+        properties: {
+          lib_id: { type: "string", description: "Library:Name, e.g. Device:R or Resistor_SMD:R_0603_1608Metric" },
+          kind: { type: "string", enum: ["symbol", "footprint"] },
+        },
+        required: ["lib_id", "kind"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+const PCB_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "place_footprint",
+      description: "Place a library footprint on the front of the board, with its nets. One undoable step; the user may be asked to approve it.",
+      parameters: {
+        type: "object",
+        properties: {
+          lib_id: { type: "string", description: "Footprint Library:Name from search_library." },
+          reference: { type: "string", description: "e.g. R5" },
+          value: { type: "string", description: "e.g. 10k" },
+          x: { type: "number", description: "mm" },
+          y: { type: "number", description: "mm" },
+          rotation: { type: "number", description: "degrees, counter-clockwise" },
+          pad_nets: { type: "object", additionalProperties: { type: "string" }, description: 'Pad number → existing net name, e.g. {"1":"GND","2":"+3V3"}' },
+          label: { type: "string" },
+        },
+        required: ["lib_id", "reference", "x", "y"],
+        additionalProperties: false,
+      },
+    },
+  },
+];
+const TOOLS = (tool: "pcbnew" | "eeschema") => [...BASE_TOOLS, ...LIB_TOOLS, ...(tool === "pcbnew" ? PCB_TOOLS : [])];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -141,7 +202,7 @@ export const onRequestPost = async (ctx: { request: Request; env: Env }): Promis
     body: JSON.stringify({
       model: env.AGENT_MODEL || "anthropic/claude-sonnet-5.5",
       max_tokens: 8000,
-      tools: TOOLS,
+      tools: TOOLS(tool),
       messages: [{ role: "system", content: SYSTEM(tool) }, ...messages],
     }),
   });
