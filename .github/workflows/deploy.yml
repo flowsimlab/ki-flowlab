@@ -36,6 +36,8 @@ env:
   CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_SECRET }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   WRANGLER_CMD: npx --yes wrangler@4
+  # KiCad symbol + footprint library release published to the CDN (once per tag).
+  KICAD_LIB_TAG: ${{ vars.KICAD_LIB_TAG || '10.0.3' }}
   GH_TOKEN: ${{ github.token }}
 
 jobs:
@@ -63,7 +65,7 @@ jobs:
     needs: secrets
     if: needs.secrets.outputs.ok == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
 
       - uses: actions/checkout@v4
@@ -139,6 +141,17 @@ jobs:
       - name: Publish example projects to R2
         run: node scripts/deploy/publish-content.mjs --tag "${{ steps.run.outputs.tag }}" --gallery deploy/demo/gallery.json --driver r2 --bucket "$BUCKET" --remote
 
+      # The full KiCad symbol + footprint set. Skips itself when this tag is already
+      # on the CDN, so only the first deploy per tag pays the upload (~20 min).
+      - name: Publish KiCad libraries to R2
+        id: libs
+        continue-on-error: true
+        working-directory: web
+        run: |
+          pnpm --filter ./backend exec tsx ../../scripts/deploy/publish-libs.ts --lib-tag "$KICAD_LIB_TAG" \
+            --clone "$RUNNER_TEMP/kicad-libs" --driver r2 --bucket "$BUCKET" --remote
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+
       - name: Check the CDN serves the manifest
         run: |
           url="${{ steps.cdn.outputs.url }}/wasm/manifest-${{ steps.run.outputs.tag }}.json"
@@ -154,6 +167,7 @@ jobs:
           --cdn "${{ steps.cdn.outputs.url }}"
           --repo "https://github.com/${{ github.repository }}"
           --landing "$SITE_URL"
+          ${{ steps.libs.outputs.ok == 'true' && format('--lib-tag {0}', env.KICAD_LIB_TAG) || '' }}
 
       - name: Deploy to Cloudflare Pages
         id: pages
@@ -182,5 +196,6 @@ jobs:
             echo
             echo "- App: https://$PAGES_PROJECT.pages.dev (this deployment: ${{ steps.pages.outputs.url }})"
             echo "- CDN: ${{ steps.cdn.outputs.url }}"
+            echo "- KiCad libraries: ${{ steps.libs.outputs.ok == 'true' && env.KICAD_LIB_TAG || 'not published (built-in examples only)' }}"
             echo "- Build run: ${{ steps.run.outputs.id }} (release tag ${{ steps.run.outputs.tag }})"
           } >> "$GITHUB_STEP_SUMMARY"
