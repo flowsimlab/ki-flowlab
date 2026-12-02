@@ -21,6 +21,7 @@ on:
     branches: [main]
     paths-ignore:
       - "**.md"
+      - ".github/workflows/smoke.yml"
 
 concurrency:
   group: ki-flow-build
