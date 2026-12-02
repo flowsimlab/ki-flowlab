@@ -33,7 +33,7 @@ type Entry =
 
 const CODE_KEY = "kiflow.agentCode";
 const AUTO_KEY = "kiflow.agentAutoApply";
-const MAX_STEPS = 16;
+const MAX_STEPS = 40;
 const MAX_TOOL_RESULT = 60_000;
 const MAX_SEND = 500_000;
 

@@ -26,7 +26,7 @@ type Msg = {
 };
 
 const GATEWAY = "https://ai-gateway.vercel.sh/v1/chat/completions";
-const MAX_MESSAGES = 80;
+const MAX_MESSAGES = 400;
 const MAX_BODY_BYTES = 600_000;
 
 const SYSTEM = (tool: "pcbnew" | "eeschema") => `You are the Ki-Flow agent, built into Ki-Flow (KiCad 10 running in the browser). You build and change the user's ${tool === "pcbnew" ? "PCB" : "schematic"} directly in the open editor by calling tools.
