@@ -89,7 +89,7 @@ jobs:
         run: |
           set -o pipefail
           npx playwright test --config=playwright-web.config.ts --project=web-chromium \
-            web/tools-open.spec.ts --reporter=list 2>&1 | tee smoke.log
+            web/tools-open.spec.ts web/kiflow-screens.spec.ts --reporter=list 2>&1 | tee smoke.log
 
       - name: Publish results to the smoke-results branch
         if: always()
