@@ -1,0 +1,52 @@
+{
+  "name": "@pcbjam/standalone",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/link-wasm.mjs && VITE_ALLOW_USER_OVERRIDE=1 vite",
+    "dev:demo": "node ../../scripts/deploy/dev-demo.mjs",
+    "link-wasm": "node scripts/link-wasm.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "e2e:preview": "node scripts/build-preview.mjs",
+    "typecheck": "tsc --noEmit",
+    "lint:ui": "node ../pcbjam-shared-ui/tools/ui-rule.mjs src ui-rule-baseline.json",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@emoji-mart/data": "^1.2.1",
+    "@emoji-mart/react": "^1.1.1",
+    "@hocuspocus/provider": "^4.1.1",
+    "@pcbjam/shared": "workspace:*",
+    "@pcbjam/sync-client": "workspace:*",
+    "@pcbjam/ui": "workspace:*",
+    "@sentry/browser": "^10.69.0",
+    "@tanstack/react-query": "^5.62.11",
+    "@ts-rest/core": "^3.52.1",
+    "emoji-mart": "^5.6.0",
+    "lib0": "^0.2.99",
+    "lucide-react": "^0.469.0",
+    "modern-screenshot": "4.7.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.1",
+    "y-partyserver": "^2.2.0",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.18",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7",
+    "vitest": "^3.0.0",
+    "@pcbjam/plugin-platform": "workspace:*"
+  }
+}

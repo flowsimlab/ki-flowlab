@@ -1,0 +1,118 @@
+name: Build Ki-Flow (KiCad → WebAssembly)
+
+# Compiles the full KiCad editor suite (PCB, footprint, schematic, symbol editors,
+# plus calculator, drawing-sheet editor and Gerber viewer) to WebAssembly and
+# uploads the result as the "ki-flow-wasm" artifact.
+#
+# Runs on a large Ubicloud runner (30 vCPU / 120 GB): the KiCad link step needs far
+# more memory than GitHub's free runners have. Adapted from the upstream pcbjam
+# workflow (.github/workflows/wasm-build.yml in emergence-engineering/pcbjam),
+# without its test, screenshot and deploy stages.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_3d_viewer:
+        description: "Include the 3D viewer"
+        type: choice
+        options: ["ON", "OFF"]
+        default: "ON"
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+
+concurrency:
+  group: ki-flow-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubicloud-standard-30
+    timeout-minutes: 300
+    env:
+      KICAD_LOG_NESTED: "1"
+      BUILD_3D_VIEWER: ${{ inputs.build_3d_viewer || 'ON' }}
+      COMPOSE_PROJECT_NAME: kiflow-ci
+    steps:
+      - name: Install build toolchain
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ autoconf automake make
+
+      - uses: actions/checkout@v4
+        with: { submodules: recursive }
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: Check dependency tarball pins
+        run: scripts/deps/check-pins.sh
+
+      # Third-party libraries (sysroot) are cached between runs: the first build
+      # compiles them, later builds reuse them.
+      - name: Restore deps cache
+        id: deps-cache
+        uses: actions/cache@v4
+        with:
+          path: deps-cache
+          key: deps-${{ runner.os }}-${{ hashFiles('scripts/deps/**','scripts/common/versions.sh','scripts/common/functions.sh','scripts/common/env.sh','docker/Dockerfile','docker/docker-compose.yml') }}
+
+      - name: Seed deps volume from cache
+        if: steps.deps-cache.outputs.cache-hit == 'true'
+        run: |
+          docker volume create kiflow-ci_kicad-build-cache
+          docker run --rm -v kiflow-ci_kicad-build-cache:/bw -v "$PWD/deps-cache":/cache \
+            alpine sh -c 'tar xzf /cache/deps.tar.gz -C /bw'
+
+      - name: Compile all KiCad tools (container)
+        run: |
+          export KICAD_DOCKER_CPUS="$(( $(nproc) - 1 ))" KICAD_DOCKER_MEM=110G
+          echo "Compiling ALL tools, 3D viewer=${BUILD_3D_VIEWER}, -j $(nproc)"
+          ./docker/build.sh all --compile-only --build-deps -j "$(nproc)"
+          ls -lh output/*.wasm
+
+      - name: Package deps for cache
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p deps-cache
+          docker run --rm -v kiflow-ci_kicad-build-cache:/bw -v "$PWD/deps-cache":/cache \
+            alpine sh -c 'cd /bw && tar czf /cache/deps.tar.gz sysroot stamps'
+
+      - name: Host post-process (ENV merge shim)
+        run: |
+          ./docker/build.sh all --postprocess-only
+          ls -lh output/*.wasm
+
+      - name: File sizes (raw and compressed)
+        run: |
+          {
+            echo "## Ki-Flow build output"
+            echo
+            echo "| File | Size (MB) | gzip (MB) |"
+            echo "|---|---:|---:|"
+            for f in output/*.js output/*.wasm output/*.worker.js output/images.tar.gz; do
+              [ -f "$f" ] || continue
+              case "$f" in *.wasm.debug.wasm) continue ;; esac
+              raw=$(stat -c %s "$f")
+              gz=$(gzip -9 -c "$f" | wc -c)
+              awk -v n="$(basename "$f")" -v r="$raw" -v g="$gz" \
+                'BEGIN { printf "| %s | %.1f | %.1f |\n", n, r/1048576, g/1048576 }'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build output
+        uses: actions/upload-artifact@v4
+        with:
+          name: ki-flow-wasm
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            output/*.js
+            output/*.wasm
+            output/*.wasm.map
+            output/*.worker.js
+            output/images.tar.gz
+            !output/*.wasm.debug.wasm

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>PCBJam - KiCad demo</title>
+    <!-- No-flash theme boot (comments-ux 0002): ?theme= (platform hand-off,
+         persisted) > localStorage > OS preference, applied before first paint.
+         Keep the key + precedence in sync with src/lib/theme.ts. -->
+    <script>
+      (function () {
+        try {
+          var p = new URLSearchParams(location.search).get("theme");
+          var t = p === "light" || p === "dark" ? p : null;
+          if (t) localStorage.setItem("pcbjam-theme", t);
+          else t = localStorage.getItem("pcbjam-theme");
+          if (t !== "light" && t !== "dark") {
+            t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          }
+          document.documentElement.classList.toggle("dark", t === "dark");
+        } catch (e) {
+          /* storage/matchMedia unavailable — stay light */
+        }
+      })();
+    </script>
+    <meta
+      name="description"
+      content="Early-access alpha of PCBJam - KiCad running in your browser. Open the example boards or your own KiCad project. No install, nothing uploaded."
+    />
+    <!-- OG/Twitter URLs must be absolute for link-preview crawlers; this page
+         only ships at demo.pcbjam.com, so they are hardcoded. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PCBJam" />
+    <meta property="og:title" content="PCBJam - KiCad demo" />
+    <meta
+      property="og:description"
+      content="Early-access alpha of PCBJam - KiCad running in your browser. Open the example boards or your own KiCad project. No install, nothing uploaded."
+    />
+    <meta property="og:url" content="https://demo.pcbjam.com/" />
+    <link rel="canonical" href="https://demo.pcbjam.com/" />
+    <meta property="og:image" content="https://demo.pcbjam.com/og/og-demo.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="PCBJam - KiCad demo" />
+    <meta
+      name="twitter:description"
+      content="Early-access alpha of PCBJam - KiCad running in your browser. Open the example boards or your own KiCad project. No install, nothing uploaded."
+    />
+    <meta name="twitter:image" content="https://demo.pcbjam.com/og/og-demo.png" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

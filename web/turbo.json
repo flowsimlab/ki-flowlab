@@ -1,0 +1,30 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "globalEnv": [
+    "PORT",
+    "STANDALONE_PORT",
+    "PROJECT_DIR",
+    "CORS_ORIGIN",
+    "WASM_SRC_DIR",
+    "VITE_API_BASE_URL",
+    "VITE_LOCAL_PROJECTS",
+    "VITE_ALLOW_USER_OVERRIDE",
+    "VITE_WASM_ASSET_BASE_URL",
+    "VITE_ERRORS_DSN",
+    "VITE_ERRORS_ENV"
+  ],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true
+    },
+    "typecheck": {
+      "dependsOn": ["^build"]
+    },
+    "lint": {}
+  }
+}

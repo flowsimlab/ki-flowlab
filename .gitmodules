@@ -1,0 +1,16 @@
+[submodule "kicad"]
+	path = kicad
+	url = https://github.com/PCBJam/kicad-source-mirror.git
+	branch = wasm-port
+[submodule "wxwidgets"]
+	path = wxwidgets
+	url = https://github.com/PCBJam/wxWidgets.git
+	branch = wasm-port
+[submodule "web/pcbjam-shared"]
+	path = web/pcbjam-shared
+	url = https://github.com/PCBJam/pcbjam-shared.git
+	branch = main
+[submodule "web/pcbjam-shared-ui"]
+	path = web/pcbjam-shared-ui
+	url = https://github.com/PCBJam/pcbjam-shared-ui.git
+	branch = main
