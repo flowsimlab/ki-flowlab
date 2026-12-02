@@ -1,0 +1,403 @@
+import * as React from "react";
+import type * as Y from "yjs";
+import { Bot, X, Send, Square, Check, SkipForward, KeyRound, RotateCcw, Loader2, ChevronDown, ChevronRight } from "lucide-react";
+import {
+  currentSelection, highlight, overview, prepareEdit, readItems, runEdit,
+  type AgentTool, type ProposedEdit,
+} from "./tools";
+import type { EditRequest } from "@/plugins/edits";
+
+/**
+ * Ki-Flow agent panel: chat with an AI that builds in the open PCB or schematic.
+ *
+ * The loop runs here: each step asks /api/agent (Cloudflare Pages Function) for
+ * the model's next message, runs any tool calls against the editor (src/agent/tools.ts)
+ * and sends the results back. Edits are shown for approval unless the user turns
+ * on "Apply changes automatically"; every applied edit is one Undo step.
+ */
+
+type ApiMessage = { role: "user" | "assistant" | "tool"; content?: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
+type ToolCall = { id: string; type?: string; function: { name: string; arguments: string } };
+
+type Entry =
+  | { kind: "user"; text: string }
+  | { kind: "assistant"; text: string }
+  | { kind: "action"; text: string; ok: boolean }
+  | { kind: "error"; text: string }
+  | { kind: "approval"; id: number; edit: EditRequest; state: "pending" | "applied" | "skipped" | "failed"; note?: string };
+
+const CODE_KEY = "kiflow.agentCode";
+const AUTO_KEY = "kiflow.agentAutoApply";
+const MAX_STEPS = 16;
+const MAX_TOOL_RESULT = 60_000;
+const MAX_SEND = 500_000;
+
+const store = {
+  get: (k: string) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k: string, v: string | null) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* storage unavailable */ } },
+};
+
+function trimForSend(messages: ApiMessage[]): ApiMessage[] {
+  const out = messages.map((m) => ({ ...m }));
+  let size = JSON.stringify(out).length;
+  for (const m of out) {
+    if (size <= MAX_SEND) break;
+    if (m.role === "tool" && m.content && m.content.length > 200) {
+      size -= m.content.length;
+      m.content = '{"note":"older result trimmed to save space; call the tool again if you need it"}';
+      size += m.content.length;
+    }
+  }
+  return out;
+}
+
+export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: AgentTool; readOnly: boolean }) {
+  const [open, setOpen] = React.useState(false);
+  const [code, setCode] = React.useState(() => store.get(CODE_KEY) ?? "");
+  const [codeDraft, setCodeDraft] = React.useState("");
+  const [auto, setAuto] = React.useState(() => store.get(AUTO_KEY) === "1");
+  const [entries, setEntries] = React.useState<Entry[]>([]);
+  const [busy, setBusy] = React.useState(false);
+  const [text, setText] = React.useState("");
+  const messages = React.useRef<ApiMessage[]>([]);
+  const abort = React.useRef<AbortController | null>(null);
+  const approvals = React.useRef(new Map<number, (ok: boolean) => void>());
+  const nextApproval = React.useRef(1);
+  const autoRef = React.useRef(auto);
+  autoRef.current = auto;
+  const endRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [entries.length, busy]);
+
+  const push = (e: Entry) => setEntries((xs) => [...xs, e]);
+  const patchApproval = (id: number, patch: Partial<Extract<Entry, { kind: "approval" }>>) =>
+    setEntries((xs) => xs.map((e) => (e.kind === "approval" && e.id === id ? { ...e, ...patch } : e)));
+
+  const askApproval = (edit: EditRequest, signal: AbortSignal) =>
+    new Promise<{ id: number; ok: boolean }>((resolve) => {
+      const id = nextApproval.current++;
+      push({ kind: "approval", id, edit, state: "pending" });
+      const done = (ok: boolean) => {
+        approvals.current.delete(id);
+        resolve({ id, ok });
+      };
+      approvals.current.set(id, done);
+      signal.addEventListener("abort", () => approvals.current.has(id) && done(false), { once: true });
+    });
+
+  async function execTool(call: ToolCall, signal: AbortSignal): Promise<unknown> {
+    let args: Record<string, unknown> = {};
+    try {
+      args = call.function.arguments ? JSON.parse(call.function.arguments) : {};
+    } catch {
+      return { error: "Arguments were not valid JSON." };
+    }
+    if (!doc) return { error: "No document is open." };
+    switch (call.function.name) {
+      case "get_overview": {
+        const o = overview(doc, tool);
+        push({ kind: "action", text: "Looked over the design", ok: true });
+        return o;
+      }
+      case "read_items": {
+        const uuids = Array.isArray(args.uuids) ? args.uuids.map(String) : [];
+        push({ kind: "action", text: `Read ${uuids.length} item${uuids.length === 1 ? "" : "s"}`, ok: true });
+        return readItems(doc, uuids);
+      }
+      case "get_selection":
+        return currentSelection();
+      case "highlight_items": {
+        const uuids = Array.isArray(args.uuids) ? args.uuids.map(String) : [];
+        try {
+          const r = await highlight(uuids);
+          push({ kind: "action", text: `Highlighted ${r.selected} item${r.selected === 1 ? "" : "s"}`, ok: true });
+          return r;
+        } catch (e) {
+          return { error: e instanceof Error ? e.message : String(e) };
+        }
+      }
+      case "edit": {
+        if (readOnly) return { error: "This document is read-only." };
+        let edit: EditRequest;
+        try {
+          edit = prepareEdit(args as unknown as ProposedEdit, tool);
+        } catch (e) {
+          return { status: "error", error: e instanceof Error ? e.message : String(e) };
+        }
+        let approvalId: number | null = null;
+        if (!autoRef.current) {
+          const { id, ok } = await askApproval(edit, signal);
+          approvalId = id;
+          if (!ok) {
+            patchApproval(id, { state: "skipped" });
+            return { status: "skipped", note: "The user chose not to apply this edit. Ask before trying something similar." };
+          }
+        }
+        try {
+          const r = await runEdit(edit, signal);
+          const summary = `${r.added.length} added, ${r.changed.length} changed, ${r.removed.length} removed`;
+          if (approvalId !== null) patchApproval(approvalId, { state: "applied", note: summary });
+          else push({ kind: "action", text: `${edit.label}: ${summary}`, ok: true });
+          return r;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (approvalId !== null) patchApproval(approvalId, { state: "failed", note: msg });
+          else push({ kind: "action", text: `${edit.label}: ${msg}`, ok: false });
+          return { status: "error", error: msg };
+        }
+      }
+      default:
+        return { error: `Unknown tool ${call.function.name}` };
+    }
+  }
+
+  async function run(userText: string) {
+    const ac = new AbortController();
+    abort.current = ac;
+    setBusy(true);
+    messages.current.push({ role: "user", content: userText });
+    push({ kind: "user", text: userText });
+    try {
+      for (let step = 0; step < MAX_STEPS; step++) {
+        if (ac.signal.aborted) return;
+        const res = await fetch("/api/agent", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-agent-code": code },
+          body: JSON.stringify({ tool, messages: trimForSend(messages.current) }),
+          signal: ac.signal,
+        });
+        const data = (await res.json().catch(() => ({}))) as { message?: ApiMessage; error?: string; code?: string };
+        if (!res.ok || !data.message) {
+          if (data.code === "ACCESS") {
+            store.set(CODE_KEY, null);
+            setCode("");
+          }
+          push({ kind: "error", text: data.error ?? `The agent service failed (HTTP ${res.status}).` });
+          messages.current.pop(); // drop the unanswered user turn so it can be resent
+          return;
+        }
+        const m = data.message;
+        messages.current.push({ role: "assistant", content: m.content ?? null, ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}) });
+        if (m.content) push({ kind: "assistant", text: m.content });
+        if (!m.tool_calls?.length) return;
+        for (const call of m.tool_calls) {
+          const result = ac.signal.aborted ? { status: "cancelled" } : await execTool(call, ac.signal);
+          let content = JSON.stringify(result);
+          if (content.length > MAX_TOOL_RESULT) content = content.slice(0, MAX_TOOL_RESULT) + "… (truncated)";
+          messages.current.push({ role: "tool", tool_call_id: call.id, content });
+        }
+      }
+      push({ kind: "error", text: `Stopped after ${MAX_STEPS} steps. Say "continue" to let it keep going.` });
+    } catch (e) {
+      if (!ac.signal.aborted) push({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      if (abort.current === ac) abort.current = null;
+      setBusy(false);
+    }
+  }
+
+  const stop = () => {
+    abort.current?.abort();
+    push({ kind: "error", text: "Stopped." });
+  };
+  const reset = () => {
+    abort.current?.abort();
+    messages.current = [];
+    setEntries([]);
+  };
+  const submit = () => {
+    const t = text.trim();
+    if (!t || busy) return;
+    setText("");
+    void run(t);
+  };
+
+  const placeholder =
+    tool === "pcbnew"
+      ? "e.g. Add a GND via next to each decoupling capacitor"
+      : "e.g. Add a 10k pull-up from the reset pin to 3V3";
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="fixed bottom-14 right-4 z-[70] flex items-center gap-2 rounded-full bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground shadow-lg hover:opacity-90"
+        aria-label="Open the Ki-Flow agent"
+      >
+        <Bot size={16} /> Agent
+      </button>
+    );
+  }
+
+  return (
+    <section
+      aria-label="Ki-Flow agent"
+      className="fixed bottom-14 right-4 z-[70] flex h-[min(560px,70vh)] w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden rounded-lg border bg-card text-card-foreground shadow-2xl"
+    >
+      <header className="flex items-center gap-2 border-b px-3 py-2">
+        <Bot size={16} className="text-primary" />
+        <span className="text-sm font-semibold">Ki-Flow agent</span>
+        <span className="text-xs text-muted-foreground">{tool === "pcbnew" ? "PCB" : "Schematic"}</span>
+        <button type="button" onClick={reset} className="ml-auto rounded p-1 text-muted-foreground hover:text-foreground" title="New conversation" aria-label="New conversation">
+          <RotateCcw size={14} />
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:text-foreground" aria-label="Close the agent">
+          <X size={16} />
+        </button>
+      </header>
+
+      {!code ? (
+        <form
+          className="flex flex-1 flex-col justify-center gap-3 p-5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const c = codeDraft.trim();
+            if (!c) return;
+            store.set(CODE_KEY, c);
+            setCode(c);
+            setCodeDraft("");
+          }}
+        >
+          <KeyRound size={20} className="text-primary" />
+          <p className="text-sm font-medium">The agent is in early access.</p>
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            Access code
+            <input
+              type="password"
+              value={codeDraft}
+              onChange={(e) => setCodeDraft(e.target.value)}
+              autoComplete="off"
+              className="rounded border bg-background px-2 py-1.5 text-sm text-foreground"
+            />
+          </label>
+          <button type="submit" className="rounded bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:opacity-90">
+            Continue
+          </button>
+        </form>
+      ) : (
+        <>
+          <div className="flex-1 space-y-2 overflow-y-auto p-3 text-sm">
+            {entries.length === 0 && (
+              <p className="text-muted-foreground">
+                Tell the agent what to build or change in this {tool === "pcbnew" ? "board" : "schematic"}. Every change is one Undo step
+                {auto ? "." : ", and you approve each one before it's applied."}
+              </p>
+            )}
+            {entries.map((e, i) => (
+              <EntryView key={i} entry={e} onDecide={(id, ok) => approvals.current.get(id)?.(ok)} />
+            ))}
+            {busy && (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Loader2 size={14} className="animate-spin" /> Working…
+              </div>
+            )}
+            <div ref={endRef} />
+          </div>
+          <div className="border-t p-2">
+            <label className="mb-2 flex items-center gap-2 px-1 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={auto}
+                onChange={(e) => {
+                  setAuto(e.target.checked);
+                  store.set(AUTO_KEY, e.target.checked ? "1" : null);
+                }}
+              />
+              Apply changes automatically
+            </label>
+            <div className="flex gap-2">
+              <label htmlFor="kiflow-agent-input" className="sr-only">Message</label>
+              <textarea
+                id="kiflow-agent-input"
+                rows={2}
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    submit();
+                  }
+                  e.stopPropagation(); // keep typing out of KiCad's hotkeys
+                }}
+                onKeyUp={(e) => e.stopPropagation()}
+                placeholder={readOnly ? "This document is read-only" : placeholder}
+                disabled={readOnly}
+                className="min-w-0 flex-1 resize-none rounded border bg-background px-2 py-1.5 text-sm"
+              />
+              {busy ? (
+                <button type="button" onClick={stop} className="flex items-center gap-1 rounded border px-3 text-sm" aria-label="Stop">
+                  <Square size={14} /> Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={submit}
+                  disabled={!text.trim() || readOnly}
+                  className="flex items-center gap-1 rounded bg-primary px-3 text-sm font-medium text-primary-foreground disabled:opacity-50"
+                  aria-label="Send"
+                >
+                  <Send size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function EntryView({ entry, onDecide }: { entry: Entry; onDecide: (id: number, ok: boolean) => void }) {
+  const [showCode, setShowCode] = React.useState(false);
+  switch (entry.kind) {
+    case "user":
+      return <div className="ml-8 whitespace-pre-wrap rounded bg-primary px-3 py-2 text-primary-foreground">{entry.text}</div>;
+    case "assistant":
+      return <div className="mr-4 whitespace-pre-wrap rounded bg-muted px-3 py-2">{entry.text}</div>;
+    case "action":
+      return (
+        <div className={`flex items-center gap-1.5 text-xs ${entry.ok ? "text-muted-foreground" : "text-destructive"}`}>
+          {entry.ok ? <Check size={12} /> : <X size={12} />} {entry.text}
+        </div>
+      );
+    case "error":
+      return <div className="text-xs text-destructive" role="alert">{entry.text}</div>;
+    case "approval": {
+      const { edit } = entry;
+      return (
+        <div className="rounded border p-2">
+          <div className="text-xs font-semibold">{edit.label}</div>
+          <div className="text-xs text-muted-foreground">
+            {edit.upsert.length} item{edit.upsert.length === 1 ? "" : "s"} to add or change
+            {edit.remove.length ? `, ${edit.remove.length} to delete` : ""}
+          </div>
+          <button type="button" onClick={() => setShowCode((s) => !s)} className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+            {showCode ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Details
+          </button>
+          {showCode && (
+            <pre className="mt-1 max-h-40 overflow-auto rounded bg-muted p-2 text-[11px] leading-snug">
+              {[...edit.upsert.map((u) => u.sexpr), ...edit.remove.map((r) => `remove ${r}`)].join("\n\n")}
+            </pre>
+          )}
+          {entry.state === "pending" ? (
+            <div className="mt-2 flex gap-2">
+              <button type="button" onClick={() => onDecide(entry.id, true)} className="flex items-center gap-1 rounded bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">
+                <Check size={12} /> Apply
+              </button>
+              <button type="button" onClick={() => onDecide(entry.id, false)} className="flex items-center gap-1 rounded border px-3 py-1 text-xs">
+                <SkipForward size={12} /> Skip
+              </button>
+            </div>
+          ) : (
+            <div className={`mt-1 text-xs ${entry.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
+              {entry.state === "applied" ? `Applied: ${entry.note}. Undo with Ctrl+Z.` : entry.state === "skipped" ? "Skipped." : `Not applied: ${entry.note}`}
+            </div>
+          )}
+        </div>
+      );
+    }
+  }
+}

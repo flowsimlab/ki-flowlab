@@ -157,9 +157,21 @@ jobs:
 
       - name: Deploy to Cloudflare Pages
         id: pages
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          AGENT_ACCESS_CODE: ${{ secrets.AGENT_ACCESS_CODE }}
+          AGENT_MODEL: ${{ vars.AGENT_MODEL }}
         run: |
           $WRANGLER_CMD pages project create "$PAGES_PROJECT" --production-branch main 2>/dev/null || true
-          $WRANGLER_CMD pages deploy web/standalone/dist --project-name "$PAGES_PROJECT" --branch main --commit-dirty=true | tee pages.log
+          # Agent secrets (optional): the /api/agent function relays to the Vercel AI Gateway.
+          for name in AI_GATEWAY_API_KEY AGENT_ACCESS_CODE AGENT_MODEL; do
+            value="${!name:-}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | $WRANGLER_CMD pages secret put "$name" --project-name "$PAGES_PROJECT" >/dev/null && echo "set $name"
+            fi
+          done
+          # Deploy from web/standalone so its functions/ folder (the /api/agent endpoint) is included.
+          (cd web/standalone && $WRANGLER_CMD pages deploy dist --project-name "$PAGES_PROJECT" --branch main --commit-dirty=true) | tee pages.log
           url=$(grep -oE 'https://[a-z0-9.-]+\.pages\.dev' pages.log | tail -1)
           echo "url=$url" >> "$GITHUB_OUTPUT"
 

@@ -186,6 +186,7 @@ import {
 
 // The plugin sidebar (host adapters, document/placement bridges) loads only for
 // sessions whose `plugins` toggle is on.
+const AgentPanel = React.lazy(() => import("@/agent/AgentPanel").then((m) => ({ default: m.AgentPanel })));
 const PluginSidebar = React.lazy(() =>
   import("@/plugins/PluginManagerSidebar").then((m) => ({ default: m.PluginSidebar })),
 );
@@ -2399,6 +2400,13 @@ export function WasmTool({
         <React.Suspense fallback={null}>
           <PluginSidebar project={{id:projectId,scope:scopeId,name:slug}} projectFiles={files} doc={panelDoc} tool={tool} readOnly={!!readOnly} fileName={targetPath ?? "Current document"}
             view={pluginView} onViewChange={setPluginView} catalog={pluginCatalog} />
+        </React.Suspense>
+      )}
+
+      {/* Ki-Flow agent: AI that builds in the open PCB or schematic. */}
+      {ready && !fatal && (tool === "pcbnew" || tool === "eeschema") && (
+        <React.Suspense fallback={null}>
+          <AgentPanel doc={panelDoc} tool={tool} readOnly={!!readOnly} />
         </React.Suspense>
       )}
 
