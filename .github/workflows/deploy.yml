@@ -33,7 +33,7 @@ env:
   CDN_WORKER: ki-flow-cdn
   PAGES_PROJECT: ki-flow
   SITE_URL: ${{ vars.SITE_URL || 'https://github.com/flowsimlab/ki-flowlab' }}
-  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLARE_API_SECRET }}
   CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
   WRANGLER_CMD: npx --yes wrangler@4
   GH_TOKEN: ${{ github.token }}
