@@ -141,6 +141,13 @@ jobs:
       - name: Publish example projects to R2
         run: node scripts/deploy/publish-content.mjs --tag "${{ steps.run.outputs.tag }}" --gallery deploy/demo/gallery.json --driver r2 --bucket "$BUCKET" --remote
 
+      # FlowLab (flowsimlab.com/flowlab) finds the current projects through this pointer.
+      - name: Point content/latest.json at this release
+        run: |
+          printf '{"tag":"%s"}' "${{ steps.run.outputs.tag }}" > latest.json
+          $WRANGLER_CMD r2 object put "$BUCKET/content/latest.json" --file latest.json \
+            --content-type application/json --cache-control "no-cache" --remote
+
       # The full KiCad symbol + footprint set. Skips itself when this tag is already
       # on the CDN, so only the first deploy per tag pays the upload (~20 min).
       - name: Publish KiCad libraries to R2
