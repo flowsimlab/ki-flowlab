@@ -89,14 +89,18 @@ jobs:
           run-id: ${{ steps.run.outputs.id }}
           github-token: ${{ github.token }}
 
+      # Pin pnpm to web/package.json's packageManager: build-demo.mjs runs pnpm from
+      # the repo root, where corepack would otherwise pick a different version.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
 
       - name: Install web workspace deps
         working-directory: web
-        run: |
-          corepack enable
-          pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
 
       - name: Ensure R2 bucket
         run: |
