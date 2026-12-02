@@ -43,6 +43,10 @@ ${tool === "pcbnew"
     : `- Schematic: to add a part, find it with search_library (kind "symbol"), then get_part to learn its pins, then add a (symbol (lib_id "Lib:Name") …) in an edit. Ki-Flow adds the library definition to the schematic for you, so libSymbols is not needed. Set the Footprint property to a real footprint id (search_library kind "footprint") so the PCB can use it. Connect pins with (wire (pts (xy x1 y1) (xy x2 y2)) (stroke (width 0) (type default)) (uuid "new")); wire ends must land exactly on pin ends. Use labels to connect distant pins.
 - Snap schematic coordinates to the 1.27 mm grid.`}
 - Prefer standard KiCad library parts (Device:R, Device:C, Device:LED, Connector:…, Regulator_Linear:…) and their common footprints (Resistor_SMD:R_0603_1608Metric, Capacitor_SMD:C_0603_1608Metric, …).
+- Check your work with run_command: ${tool === "pcbnew"
+    ? "board_status after placing or routing, fill_zones after copper changes, and run_drc before you finish. If the board's schematic changed, update_pcb_from_schematic brings the new parts and nets in (then place them)."
+    : "annotate after adding parts, then run_erc before you finish. Tell the user to open the PCB and ask you to update it from the schematic when the circuit is ready."}
+  Fix errors you caused; report the rest. DRC/ERC give counts only; the dialog in the editor lists the details for the user.
 - If the editor refuses an edit, read the error, fix the s-expression and try again. Never claim a change was made unless the edit tool reports "applied".
 - Do not delete or rewrite things the user did not ask about. For a big job, outline the steps first, then do them in several edits.
 - When you finish, reply briefly in plain language: what you changed and anything the user should check (for example DRC/ERC, or values you assumed).`;
@@ -169,7 +173,41 @@ const PCB_TOOLS = [
     },
   },
 ];
-const TOOLS = (tool: "pcbnew" | "eeschema") => [...BASE_TOOLS, ...LIB_TOOLS, ...(tool === "pcbnew" ? PCB_TOOLS : [])];
+const COMMANDS = {
+  pcbnew: {
+    board_status: "Instant check: closed board outline, unrouted connections, footprints outside the outline, zone fill state.",
+    run_drc: "KiCad's design rules check. Returns error/warning/unconnected counts and the board status.",
+    fill_zones: "Refill all copper zones (do this after changing tracks or footprints under a zone).",
+    update_pcb_from_schematic: "KiCad's Update PCB from Schematic: adds/changes/removes footprints and nets to match the project's schematic.",
+  },
+  eeschema: {
+    annotate: "Number unannotated references (R? → R1, …).",
+    run_erc: "KiCad's electrical rules check. Returns error/warning counts.",
+  },
+} as const;
+
+const commandTool = (tool: "pcbnew" | "eeschema") => ({
+  type: "function",
+  function: {
+    name: "run_command",
+    description:
+      "Run a KiCad command in the open editor. " +
+      Object.entries(COMMANDS[tool]).map(([k, v]) => `${k}: ${v}`).join(" "),
+    parameters: {
+      type: "object",
+      properties: { command: { type: "string", enum: Object.keys(COMMANDS[tool]) } },
+      required: ["command"],
+      additionalProperties: false,
+    },
+  },
+});
+
+const TOOLS = (tool: "pcbnew" | "eeschema") => [
+  ...BASE_TOOLS,
+  ...LIB_TOOLS,
+  ...(tool === "pcbnew" ? PCB_TOOLS : []),
+  commandTool(tool),
+];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });

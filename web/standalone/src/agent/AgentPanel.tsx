@@ -9,6 +9,7 @@ import {
   buildFootprint, describeFootprint, describeSymbol, expandLibSymbols, missingLibSymbols, searchLibrary,
   type PlaceFootprintArgs,
 } from "./library";
+import { COMMANDS, runCommand, type CommandName } from "./commands";
 import type { EditRequest } from "@/plugins/edits";
 
 /**
@@ -28,7 +29,7 @@ type Entry =
   | { kind: "assistant"; text: string }
   | { kind: "action"; text: string; ok: boolean }
   | { kind: "error"; text: string }
-  | { kind: "approval"; id: number; edit: EditRequest; state: "pending" | "applied" | "skipped" | "failed"; note?: string };
+  | { kind: "approval"; id: number; title: string; summary: string; code?: string; state: "pending" | "applied" | "skipped" | "failed"; note?: string };
 
 const CODE_KEY = "kiflow.agentCode";
 const AUTO_KEY = "kiflow.agentAutoApply";
@@ -55,6 +56,19 @@ function trimForSend(messages: ApiMessage[]): ApiMessage[] {
   return out;
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function editCard(edit: EditRequest) {
+  const parts = [`${plural(edit.upsert.length, "item")} to add or change`];
+  if (edit.remove.length) parts.push(`${edit.remove.length} to delete`);
+  if (edit.libSymbols?.length) parts.push(`${plural(edit.libSymbols.length, "library symbol")} added`);
+  return {
+    title: edit.label,
+    summary: parts.join(", "),
+    code: [...edit.upsert.map((u) => u.sexpr), ...edit.remove.map((r) => `remove ${r}`)].join("\n\n"),
+  };
+}
+
 export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: AgentTool; readOnly: boolean }) {
   const [open, setOpen] = React.useState(false);
   const [code, setCode] = React.useState(() => store.get(CODE_KEY) ?? "");
@@ -79,10 +93,10 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
   const patchApproval = (id: number, patch: Partial<Extract<Entry, { kind: "approval" }>>) =>
     setEntries((xs) => xs.map((e) => (e.kind === "approval" && e.id === id ? { ...e, ...patch } : e)));
 
-  const askApproval = (edit: EditRequest, signal: AbortSignal) =>
+  const askApproval = (card: { title: string; summary: string; code?: string }, signal: AbortSignal) =>
     new Promise<{ id: number; ok: boolean }>((resolve) => {
       const id = nextApproval.current++;
-      push({ kind: "approval", id, edit, state: "pending" });
+      push({ kind: "approval", id, ...card, state: "pending" });
       const done = (ok: boolean) => {
         approvals.current.delete(id);
         resolve({ id, ok });
@@ -101,7 +115,7 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
     }
     let approvalId: number | null = null;
     if (!autoRef.current) {
-      const { id, ok } = await askApproval(edit, signal);
+      const { id, ok } = await askApproval(editCard(edit), signal);
       approvalId = id;
       if (!ok) {
         patchApproval(id, { state: "skipped" });
@@ -184,6 +198,32 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
           return { status: "error", error: e instanceof Error ? e.message : String(e) };
         }
         return applyProposed({ label: a.label || `Place ${a.reference} (${a.lib_id})`, upsert: [sexpr], remove: [] }, signal);
+      }
+      case "run_command": {
+        const name = String(args.command ?? "") as CommandName;
+        const c = COMMANDS[name];
+        if (!c) return { error: `Unknown command "${name}".` };
+        if (c.changes && readOnly) return { error: "This document is read-only." };
+        let approvalId: number | null = null;
+        if (c.changes && !autoRef.current) {
+          const { id, ok } = await askApproval({ title: c.label, summary: "Runs the KiCad command. Undo with Ctrl+Z." }, signal);
+          approvalId = id;
+          if (!ok) {
+            patchApproval(id, { state: "skipped" });
+            return { status: "skipped", note: "The user chose not to run this command." };
+          }
+        }
+        try {
+          const r = await runCommand(name, tool, signal);
+          if (approvalId !== null) patchApproval(approvalId, { state: "applied", note: "done" });
+          else push({ kind: "action", text: c.label, ok: true });
+          return r;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          if (approvalId !== null) patchApproval(approvalId, { state: "failed", note: msg });
+          else push({ kind: "action", text: `${c.label}: ${msg}`, ok: false });
+          return { status: "error", error: msg };
+        }
       }
       case "edit": {
         const proposed = args as unknown as ProposedEdit;
@@ -416,22 +456,17 @@ function EntryView({ entry, onDecide }: { entry: Entry; onDecide: (id: number, o
     case "error":
       return <div className="text-xs text-destructive" role="alert">{entry.text}</div>;
     case "approval": {
-      const { edit } = entry;
       return (
         <div className="rounded border p-2">
-          <div className="text-xs font-semibold">{edit.label}</div>
-          <div className="text-xs text-muted-foreground">
-            {edit.upsert.length} item{edit.upsert.length === 1 ? "" : "s"} to add or change
-            {edit.remove.length ? `, ${edit.remove.length} to delete` : ""}
-            {edit.libSymbols?.length ? `, ${edit.libSymbols.length} library symbol${edit.libSymbols.length === 1 ? "" : "s"} added` : ""}
-          </div>
-          <button type="button" onClick={() => setShowCode((s) => !s)} className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-            {showCode ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Details
-          </button>
-          {showCode && (
-            <pre className="mt-1 max-h-40 overflow-auto rounded bg-muted p-2 text-[11px] leading-snug">
-              {[...edit.upsert.map((u) => u.sexpr), ...edit.remove.map((r) => `remove ${r}`)].join("\n\n")}
-            </pre>
+          <div className="text-xs font-semibold">{entry.title}</div>
+          <div className="text-xs text-muted-foreground">{entry.summary}</div>
+          {entry.code && (
+            <button type="button" onClick={() => setShowCode((s) => !s)} className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+              {showCode ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Details
+            </button>
+          )}
+          {entry.code && showCode && (
+            <pre className="mt-1 max-h-40 overflow-auto rounded bg-muted p-2 text-[11px] leading-snug">{entry.code}</pre>
           )}
           {entry.state === "pending" ? (
             <div className="mt-2 flex gap-2">
@@ -444,7 +479,7 @@ function EntryView({ entry, onDecide }: { entry: Entry; onDecide: (id: number, o
             </div>
           ) : (
             <div className={`mt-1 text-xs ${entry.state === "failed" ? "text-destructive" : "text-muted-foreground"}`}>
-              {entry.state === "applied" ? `Applied: ${entry.note}. Undo with Ctrl+Z.` : entry.state === "skipped" ? "Skipped." : `Not applied: ${entry.note}`}
+              {entry.state === "applied" ? `Applied${entry.note && entry.note !== "done" ? `: ${entry.note}` : ""}. Undo with Ctrl+Z.` : entry.state === "skipped" ? "Skipped." : `Not applied: ${entry.note}`}
             </div>
           )}
         </div>
