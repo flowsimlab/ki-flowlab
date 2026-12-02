@@ -36,7 +36,7 @@ export default {
     }
     if (!key) {
       return Response.json(
-        { ok: true, service: "pcbjam-cdn-staging" },
+        { ok: true, service: "ki-flow-cdn" },
         { headers: baseHeaders() },
       );
     }

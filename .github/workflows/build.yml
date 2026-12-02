@@ -22,6 +22,11 @@ on:
     paths-ignore:
       - "**.md"
       - ".github/workflows/smoke.yml"
+      - ".github/workflows/deploy.yml"
+      - "web/**"
+      - "deploy/**"
+      - "workers/**"
+      - "tests/**"
 
 concurrency:
   group: ki-flow-build

@@ -163,7 +163,7 @@ export function mountRemoteProvider(container: HTMLElement, options: RemoteProvi
       clearInterval(handshakeTimer);
       handshakeTimer = undefined;
       if (session!.handshake === "failed")
-        fail("The provider page did not answer PCBJam's handshake. It needs the PCBJam bridge shim and the Cross-Origin-Embedder-Policy/Resource-Policy headers.");
+        fail("The provider page did not answer Ki-Flow's handshake. It needs the Ki-Flow bridge shim and the Cross-Origin-Embedder-Policy/Resource-Policy headers.");
     }, PROVIDER_LIMITS.handshakeIntervalMs);
   };
 
@@ -203,8 +203,8 @@ export function mountRemoteProvider(container: HTMLElement, options: RemoteProvi
       }
       status({ state: "busy", provider, message: `Confirm ${request.pack.displayName}` });
       if (!(await options.confirmPart(request, signal))) {
-        post(session.error(requestId, command, "IMPORT_FAILED", "Cancelled in PCBJam."));
-        log(`${command} ${request.pack.displayName}: cancelled in PCBJam`);
+        post(session.error(requestId, command, "IMPORT_FAILED", "Cancelled in Ki-Flow."));
+        log(`${command} ${request.pack.displayName}: cancelled in Ki-Flow`);
         status({ state: "ready", provider });
         return;
       }

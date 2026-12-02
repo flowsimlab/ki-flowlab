@@ -209,7 +209,7 @@ export function DownloadConsent({
         {info.update ? "Editor update available" : "One-time download needed"}
       </h2>
       <p className="text-center text-sm text-white/70">
-        PCBJam runs KiCad fully in your browser.{" "}
+        Ki-Flow runs KiCad fully in your browser.{" "}
         {info.update
           ? "This release ships a new editor build, so it needs downloading again - it's cached after that."
           : "Opening this tool downloads it once - repeat visits load from your browser's cache."}

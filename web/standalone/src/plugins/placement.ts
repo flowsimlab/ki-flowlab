@@ -64,7 +64,7 @@ export async function placeClipboard(sexpr:string,tool:string,signal:AbortSignal
 
 /** Resolves after native commit or cancellation, never after the queue acknowledgement. */
 export async function placeImportedItem(mod:PlacementModule,text:string,signal:AbortSignal):Promise<{status:'placed'|'cancelled'}> {
-  if(mod.kicadPluginPlacementVersion?.()!==1||!mod.kicadImportedItemStatus||!mod.kicadCancelImportedItem)throw new Error('This editor build does not support verified plugin placement. Reload PCBJam.');
+  if(mod.kicadPluginPlacementVersion?.()!==1||!mod.kicadImportedItemStatus||!mod.kicadCancelImportedItem)throw new Error('This editor build does not support verified plugin placement. Reload Ki-Flow.');
   signal.throwIfAborted();
   const started=JSON.parse(await mod.kicadPlaceImportedItem(text));
   if(!started.ok||!Number.isSafeInteger(started.operation)||started.operation<=0)throw new Error(started.error??'Placement was refused');

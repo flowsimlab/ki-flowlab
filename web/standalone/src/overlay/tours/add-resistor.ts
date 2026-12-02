@@ -11,7 +11,7 @@ const NEW_R = { symbols: { libId: "Device:R", min: 1, new: true } } as const;
 
 export const ADD_RESISTOR: TourDef = parseTourDef({
   id: "add-resistor",
-  title: "PCBJam guide",
+  title: "Ki-Flow guide",
   editor: "eeschema",
   steps: [
     {

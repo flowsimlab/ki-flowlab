@@ -1,7 +1,7 @@
 export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? "http://localhost:3050";
 
-// The public PCBJam docs (no trailing slash): the plugin developer guide lives
+// The public Ki-Flow docs (no trailing slash): the plugin developer guide lives
 // under /plugins/. Self-hosted builds link to the public site by default.
 export const PLUGIN_DOCS_URL =
   import.meta.env.VITE_DOCS_URL ?? "https://app.pcbjam.com/docs";
@@ -46,13 +46,13 @@ export const APP_GIT_SHA = import.meta.env.VITE_GIT_SHA || null;
 
 /** Public source repository for the GPL editor (no trailing slash). */
 export const REPO_URL = (
-  import.meta.env.VITE_REPO_URL || "https://github.com/PCBJam/pcbjam"
+  import.meta.env.VITE_REPO_URL || "https://github.com/flowsimlab/ki-flowlab"
 ).replace(/\/+$/, "");
 
 /** Marketing / landing page (no trailing slash). The version badge links here so
  *  someone in the editor can reach the product page. */
 export const LANDING_URL = (
-  import.meta.env.VITE_LANDING_URL || "https://pcbjam.com"
+  import.meta.env.VITE_LANDING_URL || "https://github.com/flowsimlab/ki-flowlab"
 ).replace(/\/+$/, "");
 
 /**
@@ -75,7 +75,7 @@ export const APP_URL =
  * a host that might ever redirect is a latent breakage.
  */
 export const WAITLIST_URL =
-  import.meta.env.VITE_WAITLIST_URL || "https://www.pcbjam.com/api/waitlist";
+  import.meta.env.VITE_WAITLIST_URL || "";
 
 /**
  * Plausible analytics (privacy-friendly, cookieless). Off unless a script URL is

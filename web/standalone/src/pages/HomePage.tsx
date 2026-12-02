@@ -231,7 +231,7 @@ export function HomePage() {
   return (
     <div className="container max-w-3xl py-10">
       <h1 className="flex items-center gap-2.5 text-2xl font-semibold tracking-tight">
-        PCBJam
+        Ki-Flow
         <Badge tone="warning" shape="pill">
           Early-access alpha
         </Badge>

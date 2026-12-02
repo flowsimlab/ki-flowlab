@@ -135,8 +135,8 @@ export function NoticeStack({
       toast.warning(
         `${
           notice.tabs.length === 1
-            ? "You have 1 other PCBJam editor open"
-            : `You have ${notice.tabs.length} other PCBJam editors open`
+            ? "You have 1 other Ki-Flow editor open"
+            : `You have ${notice.tabs.length} other Ki-Flow editors open`
         } (${notice.tabs.map((t) => t.title || t.url).join(", ")}). Firefox runs them in one process with one memory budget, so a large design may run out of memory. Close the ones you don't need.`,
         { ...o, testId: "shared-tabs-toast" },
       ),

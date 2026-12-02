@@ -1270,7 +1270,7 @@ function ThreadPopover({
                 !m.moderation &&
                 m.author !== currentUser && (
                   <span className="ml-auto hidden gap-1 group-hover:flex">
-                    <Tip content="Report this comment to the PCBJam admins">
+                    <Tip content="Report this comment to the Ki-Flow admins">
                       <Button
                         data-testid="comment-report"
                         onClick={() => {

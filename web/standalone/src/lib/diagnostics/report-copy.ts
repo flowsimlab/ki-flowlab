@@ -9,7 +9,7 @@ import { collectLogs, jsonBytes, type ReportProjectInfo } from "./collect";
 export const DESCRIPTION_LABEL = "What went wrong?";
 export const DESCRIPTION_PLACEHOLDER = "What were you doing, what did you expect, and what happened instead?";
 export const CONSENT_LABEL =
-  "OK for the pcbjam team to open and edit this project to reproduce the problem " +
+  "OK for the Ki-Flow team to open and edit this project to reproduce the problem " +
   "(until we close the report, at most 14 days)";
 export const CONSENT_IGNORED = "Project access was not turned on: only members of the project's team can allow it.";
 

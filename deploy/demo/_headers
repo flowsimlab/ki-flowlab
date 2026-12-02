@@ -1,6 +1,6 @@
-# Cloudflare Pages headers for demo.pcbjam.com.
+# Cloudflare Pages headers for Ki-Flow.
 # Cross-origin isolation is REQUIRED for KiCad WASM (SharedArrayBuffer + threads).
-# The big WASM/content blobs are cross-origin on cdn.pcbjam.com and satisfy COEP
+# The big WASM/content blobs are cross-origin on the Ki-Flow CDN worker and satisfy COEP
 # via their own CORP/ACAO headers (a Cloudflare Transform Rule on that hostname).
 /*
   Cross-Origin-Opener-Policy: same-origin
@@ -25,7 +25,3 @@
   Cross-Origin-Resource-Policy: same-origin
   Cache-Control: public, max-age=31536000, immutable
 
-# Never index the free staging hostname. This absolute rule is inert on the
-# production Pages/custom-domain deployments that reuse this file.
-https://pcbjam-editor-staging.pcbjam-staging.workers.dev/*
-  X-Robots-Tag: noindex, nofollow

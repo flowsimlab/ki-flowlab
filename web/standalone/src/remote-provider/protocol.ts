@@ -18,7 +18,7 @@ import {
 } from "@pcbjam/plugin-platform/remote-provider-contract.mjs";
 import type { PartPack } from "@/libs/save-part";
 
-export const CLIENT_NAME = "PCBJam";
+export const CLIENT_NAME = "PCBJam"; // protocol identifier sent to providers; not shown to users
 export const SUPPORTED_COMMANDS = [
   "NEW_SESSION", "GET_KICAD_VERSION", "LIST_SUPPORTED_VERSIONS", "CAPABILITIES", "GET_SOURCE_INFO",
   "REMOTE_LOGIN", "DL_SYMBOL", "DL_COMPONENT", "DL_FOOTPRINT", "DL_SPICE", "DL_3DMODEL", "PLACE_COMPONENT",
@@ -58,9 +58,9 @@ const ERRORS = {
   UNSUPPORTED_VERSION: (v: number) => `Unsupported RPC version ${v}.`,
   INVALID_PARAMETERS: "Missing session identifier.",
   SESSION_MISMATCH: "Session identifier did not match the active provider session.",
-  LOGIN_FAILED: "Sign-in through a remote provider is not supported in PCBJam yet.",
+  LOGIN_FAILED: "Sign-in through a remote provider is not supported in Ki-Flow yet.",
   UNKNOWN_COMMAND: (c: string) => `Command '${c}' is not supported.`,
-  BUSY: "PCBJam is still handling the previous part. Try again when it has finished.",
+  BUSY: "Ki-Flow is still handling the previous part. Try again when it has finished.",
 };
 
 export function createProviderSession(options: ProviderSessionOptions) {
@@ -220,7 +220,7 @@ export function inlineToPack(
   for (const entry of entries) {
     const bytes = decodeBase64(entry.content);
     total += bytes.length;
-    if (bytes.length > PROVIDER_LIMITS.assetBytes || total > PROVIDER_LIMITS.partBytes) throw new Error("Remote asset exceeds the PCBJam asset size limit");
+    if (bytes.length > PROVIDER_LIMITS.assetBytes || total > PROVIDER_LIMITS.partBytes) throw new Error("Remote asset exceeds the Ki-Flow asset size limit");
     const name = entry.name || stem(String(params.name ?? "")) || entry.type;
     if (!assign(pack, entry.type, name, bytes, "model/step")) skipped.push(`${entry.type} ${name}`);
   }

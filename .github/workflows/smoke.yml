@@ -13,6 +13,15 @@ on:
   workflow_run:
     workflows: ["Build Ki-Flow (KiCad → WebAssembly)"]
     types: [completed]
+  # Web app, deploy and test changes don't need a KiCad rebuild: test them
+  # against the latest successful build (and Deploy follows on success).
+  push:
+    branches: [main]
+    paths:
+      - "web/**"
+      - "deploy/**"
+      - "workers/**"
+      - "tests/**"
   workflow_dispatch:
     inputs:
       build_run_id:
@@ -29,7 +38,7 @@ concurrency:
 
 jobs:
   smoke:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

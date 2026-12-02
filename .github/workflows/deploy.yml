@@ -1,0 +1,170 @@
+name: Deploy Ki-Flow to Cloudflare
+
+# Publishes a successful, smoke-tested build to Cloudflare:
+#   - R2 bucket  (KiCad WASM + example projects, pre-compressed)
+#   - CDN Worker (serves the bucket on workers.dev with the CORS/CORP headers a
+#                 cross-origin-isolated page needs; source in workers/cdn)
+#   - Pages      (the static Ki-Flow web app, with COOP/COEP from deploy/demo/_headers)
+#
+# Needs repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+# Optional repository variable SITE_URL: FlowSimLab website (the "Join the
+# waitlist" button opens SITE_URL/signup).
+
+on:
+  workflow_run:
+    workflows: ["Smoke test Ki-Flow in a browser"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Build run to deploy (empty = latest successful build)"
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ki-flow-deploy
+  cancel-in-progress: false
+
+env:
+  BUCKET: ki-flow-cdn
+  CDN_WORKER: ki-flow-cdn
+  PAGES_PROJECT: ki-flow
+  SITE_URL: ${{ vars.SITE_URL || 'https://github.com/flowsimlab/ki-flowlab' }}
+  CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+  WRANGLER_CMD: npx --yes wrangler@4
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  # Until the Cloudflare secrets exist, automatic runs skip quietly instead of failing
+  # (a hand-started run still reports what's missing).
+  secrets:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - id: check
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "::error::Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository secrets (Settings > Secrets and variables > Actions)."
+            exit 1
+          else
+            echo "::notice::Skipping deploy: Cloudflare secrets are not set yet."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  deploy:
+    needs: secrets
+    if: needs.secrets.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+
+      - uses: actions/checkout@v4
+
+      - name: Init web submodules
+        run: git submodule update --init --depth 1 web/pcbjam-shared web/pcbjam-shared-ui
+
+      - name: Pick build run
+        id: run
+        run: |
+          id="${{ inputs.build_run_id }}"
+          if [ -z "$id" ]; then
+            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          fi
+          echo "Deploying build run $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "tag=kf-$id" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ki-flow-wasm
+          path: output
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: Install web workspace deps
+        working-directory: web
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Ensure R2 bucket
+        run: |
+          if $WRANGLER_CMD r2 bucket list | grep -q "name:\s*$BUCKET\b"; then
+            echo "Bucket $BUCKET exists"
+          else
+            $WRANGLER_CMD r2 bucket create "$BUCKET"
+          fi
+
+      - name: Deploy CDN worker
+        id: cdn
+        working-directory: workers/cdn
+        run: |
+          cat > wrangler.kiflow.jsonc <<EOF
+          {
+            "name": "$CDN_WORKER",
+            "main": "src/index.ts",
+            "compatibility_date": "2026-07-27",
+            "workers_dev": true,
+            "preview_urls": false,
+            "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "$BUCKET" }]
+          }
+          EOF
+          $WRANGLER_CMD deploy -c wrangler.kiflow.jsonc
+          sub=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')
+          if [ -z "$sub" ]; then
+            echo "::error::This Cloudflare account has no workers.dev subdomain yet. Open Workers & Pages in the Cloudflare dashboard once to pick one, then re-run."
+            exit 1
+          fi
+          echo "url=https://$CDN_WORKER.$sub.workers.dev" >> "$GITHUB_OUTPUT"
+
+      - name: Publish KiCad WASM to R2
+        run: node scripts/deploy/publish-wasm.mjs --tag "${{ steps.run.outputs.tag }}" --src output --driver r2 --bucket "$BUCKET" --remote
+
+      - name: Publish example projects to R2
+        run: node scripts/deploy/publish-content.mjs --tag "${{ steps.run.outputs.tag }}" --gallery deploy/demo/gallery.json --driver r2 --bucket "$BUCKET" --remote
+
+      - name: Check the CDN serves the manifest
+        run: |
+          url="${{ steps.cdn.outputs.url }}/wasm/manifest-${{ steps.run.outputs.tag }}.json"
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS -o /dev/null "$url"; then echo "OK $url"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::CDN did not serve $url"; exit 1
+
+      - name: Build the Ki-Flow web app
+        run: >
+          node scripts/deploy/build-demo.mjs --tag "${{ steps.run.outputs.tag }}"
+          --cdn "${{ steps.cdn.outputs.url }}"
+          --repo "https://github.com/${{ github.repository }}"
+          --landing "$SITE_URL"
+
+      - name: Deploy to Cloudflare Pages
+        id: pages
+        run: |
+          $WRANGLER_CMD pages project create "$PAGES_PROJECT" --production-branch main 2>/dev/null || true
+          $WRANGLER_CMD pages deploy web/standalone/dist --project-name "$PAGES_PROJECT" --branch main --commit-dirty=true | tee pages.log
+          url=$(grep -oE 'https://[a-z0-9.-]+\.pages\.dev' pages.log | tail -1)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        run: |
+          {
+            echo "## Ki-Flow deployed"
+            echo
+            echo "- App: https://$PAGES_PROJECT.pages.dev (this deployment: ${{ steps.pages.outputs.url }})"
+            echo "- CDN: ${{ steps.cdn.outputs.url }}"
+            echo "- Build run: ${{ steps.run.outputs.id }} (release tag ${{ steps.run.outputs.tag }})"
+          } >> "$GITHUB_STEP_SUMMARY"

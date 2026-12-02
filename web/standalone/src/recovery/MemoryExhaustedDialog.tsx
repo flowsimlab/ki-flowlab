@@ -32,21 +32,21 @@ export function MemoryExhaustedDialog({
     reasons.push({
       title: `Close your other editor tabs (${otherTabs.length} open)`,
       detail: firefox
-        ? `Firefox runs all PCBJam editors in one shared process with one memory budget: ${tabList(otherTabs)}.`
+        ? `Firefox runs all Ki-Flow editors in one shared process with one memory budget: ${tabList(otherTabs)}.`
         : `Each open editor uses memory: ${tabList(otherTabs)}.`,
     });
   }
   if (firefox) {
     reasons.push({
-      title: "End the PCBJam process",
+      title: "End the Ki-Flow process",
       detail:
         "Close other pcbjam.com tabs, including the demos. If that isn't enough, open about:processes in a new tab, find the row \"https://pcbjam.com (…, cross-origin isolated)\" and end it with its × button. Then restart the editor.",
     });
   } else {
     reasons.push({
-      title: "End the PCBJam process",
+      title: "End the Ki-Flow process",
       detail:
-        "Press Shift+Esc to open the browser's task manager, end the PCBJam tab's process, then restart the editor.",
+        "Press Shift+Esc to open the browser's task manager, end the Ki-Flow tab's process, then restart the editor.",
     });
   }
   reasons.push(

@@ -158,7 +158,7 @@ export function PluginSidebar({ doc, tool, readOnly, fileName, project, projectF
           runtimeVersion: import.meta.env.VITE_PLUGIN_RUNTIME_BASE!.split('/')[2]!, clientVersion: KICAD_VERSION_DIR, signal: abort.signal,
           savePart: savePartAndPlace,
           confirmPart: (request, signal) => requestUser<boolean>(signal, finish => ({ kind: 'part', request, finish })),
-          // Outcomes after the confirmation belong in PCBJam's chrome, not only in the provider's page.
+          // Outcomes after the confirmation belong in Ki-Flow's chrome, not only in the provider's page.
           onLog: line => { if (/failed|cancelled/.test(line)) setNotice(line); else if (/placed|saved/.test(line)) setNotice(''); },
           onStatus: s => setStatus(s.state === 'failed' ? s.message : s.state === 'ready' ? `${s.provider.providerName} · ${new URL(s.provider.panelUrl).host}` : s.state === 'busy' ? s.message : s.state === 'connecting' ? `Connecting to ${s.provider.providerName}… (${s.attempt})` : s.state === 'loading' ? `Loading ${s.provider.providerName}…` : 'Starting provider…'),
         });
@@ -210,7 +210,7 @@ export function PluginSidebar({ doc, tool, readOnly, fileName, project, projectF
             if (readOnly) throw editError('READ_ONLY');
             validateEdit(edit, tool);
             const mod = editModule();
-            if (!mod) throw editError('NO_EDITOR', '. Reload PCBJam.');
+            if (!mod) throw editError('NO_EDITOR', '. Reload Ki-Flow.');
             if (editSize(edit) > EDIT_LIMITS.confirmAbove
                 && !await requestUser<boolean>(signal, finish => ({ kind: 'edit', label: edit.label, upserts: edit.upsert.length, removes: edit.remove.length, finish })))
               return { status: 'cancelled' };
@@ -231,7 +231,7 @@ export function PluginSidebar({ doc, tool, readOnly, fileName, project, projectF
         });
       }
       if (abort.signal.aborted) instance?.dispose();
-      else setStatus(selected === BUILTIN ? 'Read only · Current board' : hostedPlugins ? (active?.source === 'marketplace' ? 'Published by PCBJam · Signed in' : active?.source === 'tutorial' ? 'Tutorial by PCBJam · Signed in' : 'Private plugin · Signed in') : 'Local development plugin');
+      else setStatus(selected === BUILTIN ? 'Read only · Current board' : hostedPlugins ? (active?.source === 'marketplace' ? 'Published by Ki-Flow · Signed in' : active?.source === 'tutorial' ? 'Tutorial by Ki-Flow · Signed in' : 'Private plugin · Signed in') : 'Local development plugin');
     })().catch(error => fail(error instanceof Error ? error.message : 'Plugin could not start'));
     return () => { abort.abort(); instance?.dispose(); doc.off('update', changed); };
   }, [doc, fileName, tool, readOnly, attempt, selected, active?.digest, active?.generation, active?.enabled, project?.id, project?.scope, project?.name]);
@@ -313,7 +313,7 @@ export function PluginSidebar({ doc, tool, readOnly, fileName, project, projectF
           <ul className="my-2 list-disc space-y-1 pl-4">{candidate.manifest.permissions.map(permission => <li key={permission}>{{ ...permissions, ...(isProvider(candidate) ? providerPermissions(candidate.manifest.provider!.origin) : {}), ...directPermissions(candidate.manifest.network) }[permission] ?? permission}</li>)}</ul>
           {!!candidate.manifest.network?.length && <p className="mb-2 break-all">Sends data directly from your browser to {candidate.manifest.network.map(site => new URL(site).hostname).join(', ')}.</p>}
           {isProvider(candidate)
-            ? <p className="mb-3 text-neutral-500 dark:text-white/60">This is a parts provider: its own website opens inside PCBJam. It cannot read your project; parts you pick are downloaded through PCBJam, checked, and saved to a team library named after the provider.</p>
+            ? <p className="mb-3 text-neutral-500 dark:text-white/60">This is a parts provider: its own website opens inside Ki-Flow. It cannot read your project; parts you pick are downloaded through Ki-Flow, checked, and saved to a team library named after the provider.</p>
             : <p className="mb-3 text-neutral-500 dark:text-white/60">Install only code you trust. Custom UI receives the data returned by its plugin logic.</p>}
           {isProvider(candidate) && candidate.providerMetadata && <div className="my-3 rounded border border-amber-500/40 p-2">
             <p className="break-all font-semibold">{candidate.providerMetadata.providerName} {candidate.providerMetadata.providerVersion}</p>
@@ -325,13 +325,13 @@ export function PluginSidebar({ doc, tool, readOnly, fileName, project, projectF
             <p className="break-all font-semibold">{backend.origin}</p>
             <p>{backend.methods?.join(', ')}: {backend.paths?.join(', ')}</p>
             <p>This plugin can send data it is allowed to read to this backend.</p>
-            <p>{backend.auth==='pcbjam-user'?'The backend can recognize you using a stable ID unique to this plugin. Your email and PCBJam account ID are not shared.':'No PCBJam identity is attached.'}</p>
-            <p>{backend.ready?'Approved by PCBJam':backend.status==='approved'?'Awaiting PCBJam setup or renewed domain verification.':'Not ready: '+backend.status+' - ask PCBJam to review this backend.'}</p>
+            <p>{backend.auth==='pcbjam-user'?'The backend can recognize you using a stable ID unique to this plugin. Your email and Ki-Flow account ID are not shared.':'No Ki-Flow identity is attached.'}</p>
+            <p>{backend.ready?'Approved by Ki-Flow':backend.status==='approved'?'Awaiting Ki-Flow setup or renewed domain verification.':'Not ready: '+backend.status+' - ask Ki-Flow to review this backend.'}</p>
             <p className="mt-1 break-all text-[10px]">Plugin: {candidate.pluginId}</p>
           </div>)}
           {candidate.backends?.filter(b => b.kind === 'remote-provider').map(backend=><div key={backend.endpoint} className="my-3 rounded border border-amber-500/40 p-2">
             <p className="break-all font-semibold">{backend.origin}</p>
-            <p>{backend.ready?'Approved by PCBJam':backend.status==='approved'?'Awaiting PCBJam setup.':'Not ready: '+backend.status+' - ask PCBJam to review this provider.'}</p>
+            <p>{backend.ready?'Approved by Ki-Flow':backend.status==='approved'?'Awaiting Ki-Flow setup.':'Not ready: '+backend.status+' - ask Ki-Flow to review this provider.'}</p>
             <p className="mt-1 break-all text-[10px]">Package: {candidate.pluginId}</p>
           </div>)}
           <Button variant="outline" size="xs" disabled={busy || candidate.backends?.some(b=>!b.ready)} onClick={() => void install()}>Install plugin</Button>{' '}<Button variant="outline" size="xs" disabled={busy} onClick={() => setCandidate(null)}>Cancel</Button>
@@ -383,8 +383,8 @@ export function PluginSidebar({ doc, tool, readOnly, fileName, project, projectF
       {prompt?.kind === 'download' && <section aria-label="Confirm plugin download" className="mt-3 rounded border border-sky-500/40 p-3">
         <p>{active?.manifest.name} requests a download of <strong>{prompt.name}</strong>.</p>
         <p className="my-2 text-neutral-500 dark:text-white/60">{prompt.bytes.length.toLocaleString()} bytes. This downloads a file; it does not save changes to your project.</p>
-        {prompt.content === 'archive' && <p className="my-2 text-neutral-500 dark:text-white/60">A ZIP archive PCBJam built on its servers from this plugin's exports of your design.</p>}
-        {prompt.content === 'html' && <p className="my-2 text-neutral-500 dark:text-white/60">This is a web page containing code from this plugin and data from your design. The code runs when you open the file. PCBJam blocks the page from loading or sending anything over the network.</p>}
+        {prompt.content === 'archive' && <p className="my-2 text-neutral-500 dark:text-white/60">A ZIP archive Ki-Flow built on its servers from this plugin's exports of your design.</p>}
+        {prompt.content === 'html' && <p className="my-2 text-neutral-500 dark:text-white/60">This is a web page containing code from this plugin and data from your design. The code runs when you open the file. Ki-Flow blocks the page from loading or sending anything over the network.</p>}
         <Button variant="outline" size="xs" disabled={placementBusy} onClick={async () => {
           if(placing.current)return;placing.current=true;setPlacementBusy(true);
           try {await prompt.authorize();prompt.signal.throwIfAborted();if(promptRef.current!==prompt)return;

@@ -53,8 +53,8 @@ function showOtherTabs(tabs: EditorTabInfo[]): void {
       "p",
       {},
       firefox
-        ? "Firefox runs all open PCBJam editors in one shared process, and that process ran out of memory. Close these editor tabs so it can be freed:"
-        : "These PCBJam editor tabs are still open. Close the ones you don't need to free memory:",
+        ? "Firefox runs all open Ki-Flow editors in one shared process, and that process ran out of memory. Close these editor tabs so it can be freed:"
+        : "These Ki-Flow editor tabs are still open. Close the ones you don't need to free memory:",
     ),
     el(
       "ul",

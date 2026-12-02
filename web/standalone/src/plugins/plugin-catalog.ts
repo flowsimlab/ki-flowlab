@@ -11,7 +11,7 @@ export interface Descriptor {
   grants?: string[];
   installed?: boolean;
   enabled?: boolean;
-  /** Installed from the marketplace (published by PCBJam), a private upload, or by starting a
+  /** Installed from the marketplace (published by Ki-Flow), a private upload, or by starting a
    *  tutorial (overlay-system 0005: runs like any plugin, hidden from the plugin lists). */
   source?: 'marketplace' | 'upload' | 'tutorial';
   /** Published in the marketplace: may load from content-hash URLs (plugins 0022 M2). */
@@ -186,7 +186,7 @@ export function usePluginCatalog(enabled: boolean) {
         setDeveloper(!hostedPlugins);
         setError(
           hostedPlugins
-            ? "Plugins unavailable. Sign in to PCBJam and try again."
+            ? "Plugins unavailable. Sign in to Ki-Flow and try again."
             : "Plugin list unavailable. Check the plugin development server and try again."
         );
       }

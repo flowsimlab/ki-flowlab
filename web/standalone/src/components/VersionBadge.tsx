@@ -1,6 +1,14 @@
 import * as React from "react";
 import { ExternalLink, Github } from "lucide-react";
 import { APP_GIT_SHA, APP_TAG, LANDING_URL, REPO_URL } from "@/lib/config";
+
+const LANDING_HOST = (() => {
+  try {
+    return new URL(LANDING_URL).host.replace(/^www\./, "");
+  } catch {
+    return "flowsimlab";
+  }
+})();
 import { anyDialogOpen, onEditorEvent } from "@/overlay/editor-events";
 import { Tip } from "@pcbjam/ui";
 
@@ -65,7 +73,7 @@ export function VersionBadge() {
           rel="noreferrer"
           className="hover:text-white"
         >
-          pcbjam {tag}
+          ki-flow {tag}
         </a>
       </Tip>
       <span className="text-white/30">·</span>
@@ -80,14 +88,14 @@ export function VersionBadge() {
         </a>
       </Tip>
       <span className="text-white/30">·</span>
-      <Tip content="PCBJam - product page">
+      <Tip content="FlowSimLab - product page">
         <a
           href={LANDING_URL}
           target="_blank"
           rel="noreferrer"
           className="inline-flex items-center gap-1 hover:text-white"
         >
-          pcbjam.com <ExternalLink size={11} />
+          {LANDING_HOST} <ExternalLink size={11} />
         </a>
       </Tip>
     </div>
