@@ -358,17 +358,10 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
   // A prompt sent from FlowLab: run it once the document is bound, then save
   // back to FlowLab and report the outcome there.
   const flStarted = React.useRef(false);
-  // After a FlowLab run finishes cleanly, this tab closes itself (seconds left; null = staying open).
-  const [closeIn, setCloseIn] = React.useState<number | null>(null);
-  React.useEffect(() => {
-    if (closeIn === null) return;
-    if (closeIn <= 0) {
-      window.close(); // allowed: FlowLab opened this tab
-      return;
-    }
-    const t = setTimeout(() => setCloseIn((n) => (n === null ? null : n - 1)), 1000);
-    return () => clearTimeout(t);
-  }, [closeIn]);
+  // After a FlowLab run finishes, this tab stays open. It can't bring FlowLab's tab forward: the
+  // editor's cross-origin isolation (COOP) cuts the link to the tab that opened it. FlowLab shows
+  // a notification instead, which takes the user back.
+  const [finished, setFinished] = React.useState<"done" | "error" | null>(null);
 
   React.useEffect(() => {
     if (!fl || (!fl.prompt && !fl.updateFirst && !fl.sim) || !doc || flStarted.current || readOnly) return;
@@ -417,7 +410,8 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
           const why = `The agent finished without changing the ${tool === "pcbnew" ? "board" : "schematic"}.${last ? ` It said: ${last.slice(0, 400)}` : ""}`;
           push({ kind: "error", text: why });
           await reportStatus(fl, "error", why);
-          return; // keep this tab open so the conversation can be read
+          setFinished("error");
+          return; // the conversation stays readable here
         }
         if (after && tool === "eeschema") {
           const n = schematicSymbols(after).length;
@@ -432,6 +426,7 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
         const msg = e instanceof Error ? e.message : String(e);
         push({ kind: "error", text: `Couldn't save to FlowLab: ${msg}` });
         await reportStatus(fl, "error", `Couldn't save: ${msg}`);
+        setFinished("error");
         return;
       }
       let simNote = "";
@@ -464,7 +459,7 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
         outcome === "done" ? "done" : "error",
         outcome === "done" ? what : outcome === "stopped" ? "Stopped before finishing; partial result saved" : "Ki-Flow hit an error; partial result saved",
       );
-      if (outcome === "done") setCloseIn(6);
+      setFinished(outcome === "done" ? "done" : "error");
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc]);
@@ -623,14 +618,15 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
                 </div>
               </form>
             )}
-            {closeIn !== null && (
-              <div className="flex items-center justify-between gap-2 rounded border border-green-600/40 bg-green-600/10 p-2 text-xs">
-                <span>{closeIn > 0 ? `Saved to FlowLab. This tab closes in ${closeIn} s.` : "Saved to FlowLab. You can close this tab."}</span>
-                {closeIn > 0 && (
-                  <button type="button" className="underline" onClick={() => setCloseIn(null)}>
-                    Keep open
-                  </button>
-                )}
+            {finished && fl && (
+              <div
+                className={`flex items-center justify-between gap-2 rounded border p-2 text-xs ${finished === "done" ? "border-green-600/40 bg-green-600/10" : "border-amber-600/40 bg-amber-600/10"}`}
+              >
+                <span>
+                  {finished === "done"
+                    ? "Saved to FlowLab: the result is in your FlowLab tab. This tab stays open so you can keep editing."
+                    : "Finished with a problem (details below); FlowLab shows it too. What was there is saved."}
+                </span>
               </div>
             )}
             {entries.map((e, i) => (
