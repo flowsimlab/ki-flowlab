@@ -39,7 +39,7 @@ export function FlowLabPage() {
       const ext = session.tool === "pcbnew" ? ".kicad_pcb" : ".kicad_sch";
       const target = files.find((f) => f.path.endsWith(ext) && !f.path.includes("/"))?.path ?? files.find((f) => f.path.endsWith(ext))?.path;
       if (!target) throw new Error(`This project has no ${ext} file yet.`);
-      setFlowlabSession(session);
+      setFlowlabSession({ ...session, target, slug: `flowlab-${session.project.slice(0, 8)}` });
       if (live) {
         document.title = `${data.name} — Ki-Flow`;
         setState({ opened: { session, name: data.name, files, contents, target } });

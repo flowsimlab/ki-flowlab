@@ -10,7 +10,8 @@ import {
   type PlaceFootprintArgs,
 } from "./library";
 import { COMMANDS, runCommand, type CommandName } from "./commands";
-import { flowlabSession, reportStatus } from "@/flowlab/session";
+import { flowlabSession, reportStatus, rpc } from "@/flowlab/session";
+import { memfsFilePath } from "@/wasm/constants";
 import type { EditRequest } from "@/plugins/edits";
 
 /**
@@ -72,13 +73,29 @@ function editCard(edit: EditRequest) {
   };
 }
 
-/** Save the open document through the editor (its save hook forwards the bytes to the project's store). */
+/**
+ * Save the open document back to FlowLab: the editor serializes it to a scratch
+ * file in its in-memory file system (the save function needs a path), and the
+ * text goes to FlowLab as the project's file.
+ */
 async function saveDocument(tool: AgentTool) {
-  const mod = (globalThis as { Module?: Record<string, unknown> }).Module;
-  const fn = (tool === "pcbnew" ? mod?.kicadSaveBoard : mod?.kicadSaveSchematic) as (() => unknown) | undefined;
+  const fl = flowlabSession();
+  if (!fl?.target || !fl.slug) throw new Error("No FlowLab project is open.");
+  const w = globalThis as unknown as { Module?: Record<string, unknown>; FS?: { readFile(p: string, o: { encoding: "utf8" }): string; unlink?(p: string): void } };
+  const fn = (tool === "pcbnew" ? w.Module?.kicadSaveBoard : w.Module?.kicadSaveSchematic) as ((path: string) => unknown) | undefined;
   if (typeof fn !== "function") throw new Error("This editor build can't save from the agent.");
-  fn();
-  await new Promise((r) => setTimeout(r, 2500)); // the save hook uploads asynchronously
+  const fs = w.FS ?? (w.Module?.FS as typeof w.FS);
+  if (!fs) throw new Error("The editor's file system isn't ready.");
+  const scratch = `${memfsFilePath(fl.slug, fl.target)}.flowlab-save`;
+  fn(scratch);
+  const text = fs.readFile(scratch, { encoding: "utf8" });
+  try {
+    fs.unlink?.(scratch);
+  } catch {
+    /* scratch file already gone */
+  }
+  if (!text || !text.trimStart().startsWith("(")) throw new Error("The editor returned an empty document.");
+  await rpc(fl, "flowlab_kiflow_save", { p_project: fl.project, p_key: fl.key, p_path: fl.target, p_content: text });
 }
 
 export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: AgentTool; readOnly: boolean }) {

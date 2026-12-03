@@ -18,6 +18,9 @@ export interface FlowLabSession {
   prompt?: string;
   /** The user's own AI key (BYOK), from FlowLab's AI settings; never stored here. */
   aiKey?: string;
+  /** Set once the project is open: the document being edited and its MEMFS project slug. */
+  target?: string;
+  slug?: string;
   /** Step index in FlowLab's list, or "all" for a full re-run. */
   step?: number | "all";
 }
