@@ -243,7 +243,12 @@ export const onRequestPost = async (ctx: { request: Request; env: Env; waitUntil
   const sbRpc = (fn: string, args: Record<string, unknown>) =>
     fetch(`${(env.FLOWLAB_SUPABASE_URL ?? "").replace(/\/+$/, "")}/rest/v1/rpc/${fn}`, {
       method: "POST",
-      headers: { apikey: env.FLOWLAB_SUPABASE_ANON_KEY ?? "", Authorization: `Bearer ${env.FLOWLAB_SUPABASE_ANON_KEY ?? ""}`, "content-type": "application/json" },
+      // Legacy anon key (JWT): apikey + Authorization; publishable key (sb_publishable_…): apikey only.
+      headers: {
+        apikey: env.FLOWLAB_SUPABASE_ANON_KEY ?? "",
+        ...((env.FLOWLAB_SUPABASE_ANON_KEY ?? "").startsWith("sb_") ? {} : { Authorization: `Bearer ${env.FLOWLAB_SUPABASE_ANON_KEY ?? ""}` }),
+        "content-type": "application/json",
+      },
       body: JSON.stringify(args),
     }).catch(() => null);
   let chargeFlowlab = false;

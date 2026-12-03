@@ -16,8 +16,6 @@ export interface FlowLabSession {
   ak: string;
   tool: FlowLabTool;
   prompt?: string;
-  /** The user's own AI key (BYOK), from FlowLab's AI settings; never stored here. */
-  aiKey?: string;
   /** Set once the project is open: the document being edited and its MEMFS project slug. */
   target?: string;
   slug?: string;
@@ -47,7 +45,6 @@ export function readSession(projectId: string, loc: Location = window.location):
   if (!/\.supabase\.(co|in)$/.test(host)) throw new Error("This link doesn't come from FlowLab (unknown data address).");
   if (!/^[0-9a-f-]{36}$/i.test(projectId) || !key || !ak) throw new Error("This FlowLab link is incomplete. Open it again from FlowLab.");
   const stepRaw = q.get("step");
-  const ai = (h.get("ai") ?? "").trim();
   return {
     project: projectId,
     key,
@@ -55,7 +52,6 @@ export function readSession(projectId: string, loc: Location = window.location):
     ak,
     tool: q.get("tool") === "pcbnew" ? "pcbnew" : "eeschema",
     prompt: h.get("p") || undefined,
-    aiKey: /^(sk-ant-|vck_)[A-Za-z0-9_-]{20,}$/.test(ai) ? ai : undefined,
     step: stepRaw === "all" ? "all" : stepRaw !== null && /^\d+$/.test(stepRaw) ? Number(stepRaw) : undefined,
   };
 }
@@ -63,7 +59,8 @@ export function readSession(projectId: string, loc: Location = window.location):
 export async function rpc<T>(s: FlowLabSession, fn: string, args: Record<string, unknown>): Promise<T> {
   const res = await fetch(`${s.sb}/rest/v1/rpc/${fn}`, {
     method: "POST",
-    headers: { apikey: s.ak, Authorization: `Bearer ${s.ak}`, "content-type": "application/json" },
+    // A legacy anon key (a JWT) also goes in Authorization; a publishable key (sb_publishable_…) only as apikey.
+    headers: { apikey: s.ak, ...(s.ak.startsWith("sb_") ? {} : { Authorization: `Bearer ${s.ak}` }), "content-type": "application/json" },
     body: JSON.stringify(args),
   });
   const text = await res.text();

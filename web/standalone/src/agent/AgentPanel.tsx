@@ -102,7 +102,10 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
   const fl = flowlabSession();
   const [open, setOpen] = React.useState(!!fl?.prompt);
   // The user's own AI key (BYOK): from the FlowLab link, or saved in this browser.
-  const [aiKey, setAiKey] = React.useState(() => fl?.aiKey ?? (fl ? "" : store.get(AIKEY_KEY) ?? ""));
+  // The user's own AI key (BYOK), entered here and kept only in this browser (never passed in links).
+  const [aiKey, setAiKey] = React.useState(() => store.get(AIKEY_KEY) ?? "");
+  const [keyFormOpen, setKeyFormOpen] = React.useState(false);
+  const [keyDraft, setKeyDraft] = React.useState("");
   const [code, setCode] = React.useState(() => (fl ? "flowlab" : store.get(CODE_KEY) ?? (store.get(AIKEY_KEY) ? "byok" : "")));
   const [codeDraft, setCodeDraft] = React.useState("");
   const [auto, setAuto] = React.useState(() => !!fl?.prompt || store.get(AUTO_KEY) === "1");
@@ -300,7 +303,8 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
             store.set(CODE_KEY, null);
             setCode("");
           }
-          if (data.code === "AIKEY" && !fl) {
+          if (data.code === "CREDIT") setKeyFormOpen(true);
+          if (data.code === "AIKEY") {
             store.set(AIKEY_KEY, null);
             setAiKey("");
             if (code === "byok") setCode("");
@@ -454,20 +458,59 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
             {entries.length === 0 && aiKey && (
               <p className="text-xs text-muted-foreground">
                 Using your own AI key (…{aiKey.slice(-4)}).{" "}
-                {!fl && (
-                  <button
-                    type="button"
-                    className="underline hover:text-foreground"
-                    onClick={() => {
-                      store.set(AIKEY_KEY, null);
-                      setAiKey("");
-                      if (code === "byok") setCode("");
-                    }}
-                  >
-                    Forget it
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="underline hover:text-foreground"
+                  onClick={() => {
+                    store.set(AIKEY_KEY, null);
+                    setAiKey("");
+                    if (code === "byok") setCode("");
+                  }}
+                >
+                  Forget it
+                </button>
               </p>
+            )}
+            {fl && !aiKey && !keyFormOpen && entries.length === 0 && (
+              <p className="text-xs text-muted-foreground">
+                Runs use your FlowLab AI credit.{" "}
+                <button type="button" className="underline hover:text-foreground" onClick={() => setKeyFormOpen(true)}>
+                  Use my own AI key
+                </button>
+              </p>
+            )}
+            {fl && !aiKey && keyFormOpen && (
+              <form
+                className="flex flex-col gap-2 rounded border p-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const k = keyDraft.trim();
+                  if (!isAiKey(k)) return;
+                  store.set(AIKEY_KEY, k);
+                  setAiKey(k);
+                  setKeyDraft("");
+                  setKeyFormOpen(false);
+                }}
+              >
+                <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+                  Your AI key (Anthropic sk-ant-… or Vercel AI Gateway vck_…). It stays in this browser.
+                  <input
+                    type="password"
+                    value={keyDraft}
+                    onChange={(e) => setKeyDraft(e.target.value)}
+                    autoComplete="off"
+                    className="rounded border bg-background px-2 py-1.5 text-sm text-foreground"
+                  />
+                </label>
+                <div className="flex gap-2">
+                  <button type="submit" disabled={!isAiKey(keyDraft.trim())} className="rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
+                    Use this key
+                  </button>
+                  <button type="button" className="text-xs underline" onClick={() => setKeyFormOpen(false)}>
+                    Cancel
+                  </button>
+                </div>
+              </form>
             )}
             {entries.map((e, i) => (
               <EntryView key={i} entry={e} onDecide={(id, ok) => approvals.current.get(id)?.(ok)} />
