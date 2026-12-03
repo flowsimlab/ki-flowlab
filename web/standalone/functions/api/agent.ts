@@ -10,6 +10,14 @@
  *   AGENT_ACCESS_CODE   required: the browser sends it as x-agent-code, so the
  *                       public site can't spend the AI budget without it
  *   AGENT_MODEL         optional, default anthropic/claude-sonnet-5.5
+ *   AI_PRICE_IN_PER_MTOK / AI_PRICE_OUT_PER_MTOK  optional, $ per million tokens
+ *                       charged to a FlowLab owner's AI credit (default 3 / 15)
+ *
+ * Who pays:
+ *   - x-ai-key (the user's own key, never stored): an Anthropic key runs through our
+ *     gateway with the user's credentials (BYOK), a Vercel AI Gateway key replaces ours;
+ *   - FlowLab runs without a key: the project owner's AI credit (supabase-pricing.sql);
+ *   - otherwise the site access code.
  */
 
 interface Env {
@@ -19,7 +27,12 @@ interface Env {
   FLOWLAB_SUPABASE_URL?: string;
   FLOWLAB_SUPABASE_ANON_KEY?: string;
   AGENT_MODEL?: string;
+  AI_PRICE_IN_PER_MTOK?: string;
+  AI_PRICE_OUT_PER_MTOK?: string;
 }
+
+const ANTHROPIC_KEY = /^sk-ant-[A-Za-z0-9_-]{20,}$/;
+const GATEWAY_KEY = /^vck_[A-Za-z0-9_-]{20,}$/;
 
 type Msg = {
   role: "user" | "assistant" | "tool";
@@ -217,23 +230,38 @@ const json = (body: unknown, status = 200) =>
 
 export const onRequestPost = async (ctx: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = ctx;
-  if (!env.AI_GATEWAY_API_KEY) {
+  const userKey = (request.headers.get("x-ai-key") ?? "").trim();
+  if (userKey && !ANTHROPIC_KEY.test(userKey) && !GATEWAY_KEY.test(userKey)) {
+    return json({ error: "That AI key isn't one Ki-Flow can use: paste an Anthropic key (sk-ant-…) or a Vercel AI Gateway key (vck_…).", code: "AIKEY" }, 400);
+  }
+  const ownGateway = GATEWAY_KEY.test(userKey);
+  if (!env.AI_GATEWAY_API_KEY && !ownGateway) {
     return json({ error: "The Ki-Flow agent isn't set up on this site yet (missing AI_GATEWAY_API_KEY)." }, 503);
   }
   const flProject = request.headers.get("x-flowlab-project");
   const flKey = request.headers.get("x-flowlab-key");
+  const sbRpc = (fn: string, args: Record<string, unknown>) =>
+    fetch(`${(env.FLOWLAB_SUPABASE_URL ?? "").replace(/\/+$/, "")}/rest/v1/rpc/${fn}`, {
+      method: "POST",
+      headers: { apikey: env.FLOWLAB_SUPABASE_ANON_KEY ?? "", Authorization: `Bearer ${env.FLOWLAB_SUPABASE_ANON_KEY ?? ""}`, "content-type": "application/json" },
+      body: JSON.stringify(args),
+    }).catch(() => null);
+  let chargeFlowlab = false;
   if (flProject && flKey) {
     if (!env.FLOWLAB_SUPABASE_URL || !env.FLOWLAB_SUPABASE_ANON_KEY) {
       return json({ error: "This Ki-Flow site isn't linked to FlowLab yet (missing FLOWLAB_SUPABASE_URL / FLOWLAB_SUPABASE_ANON_KEY)." }, 503);
     }
-    const r = await fetch(`${env.FLOWLAB_SUPABASE_URL.replace(/\/+$/, "")}/rest/v1/rpc/flowlab_kiflow_agent_check`, {
-      method: "POST",
-      headers: { apikey: env.FLOWLAB_SUPABASE_ANON_KEY, Authorization: `Bearer ${env.FLOWLAB_SUPABASE_ANON_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ p_project: flProject, p_key: flKey }),
-    }).catch(() => null);
+    const r = await sbRpc("flowlab_kiflow_agent_check", { p_project: flProject, p_key: flKey });
     const ok = r?.ok ? ((await r.json().catch(() => false)) as boolean) : false;
     if (ok !== true) return json({ error: "The FlowLab link has expired or reached this hour's limit. Open the project from FlowLab again.", code: "FLOWLAB" }, 401);
-  } else {
+    if (!userKey) {
+      const c = await sbRpc("flowlab_kiflow_credit", { p_project: flProject, p_key: flKey });
+      if (!c?.ok) return json({ error: "FlowLab's AI credit isn't set up yet (run supabase-pricing.sql), or add your own AI key in FlowLab's AI settings." }, 503);
+      const balance = Number(await c.json().catch(() => 0));
+      if (!(balance > 0)) return json({ error: "You're out of AI credit. Add your own AI key in FlowLab (AI key & credit), or see Pricing.", code: "CREDIT" }, 402);
+      chargeFlowlab = true;
+    }
+  } else if (!userKey) {
     if (!env.AGENT_ACCESS_CODE) return json({ error: "The Ki-Flow agent isn't set up on this site yet (missing AGENT_ACCESS_CODE)." }, 503);
     if (request.headers.get("x-agent-code") !== env.AGENT_ACCESS_CODE) {
       return json({ error: "Wrong or missing access code.", code: "ACCESS" }, 401);
@@ -253,22 +281,36 @@ export const onRequestPost = async (ctx: { request: Request; env: Env }): Promis
   const messages = (body.messages ?? []).filter((m) => m && (m.role === "user" || m.role === "assistant" || m.role === "tool"));
   if (!messages.length || messages.length > MAX_MESSAGES) return json({ error: "This conversation is too long. Start a new one." }, 400);
 
+  const model = env.AGENT_MODEL || "anthropic/claude-sonnet-5.5";
   const res = await fetch(GATEWAY, {
     method: "POST",
-    headers: { authorization: `Bearer ${env.AI_GATEWAY_API_KEY}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${ownGateway ? userKey : env.AI_GATEWAY_API_KEY}`, "content-type": "application/json" },
     body: JSON.stringify({
-      model: env.AGENT_MODEL || "anthropic/claude-sonnet-5.5",
+      model,
       max_tokens: 8000,
       tools: TOOLS(tool),
       messages: [{ role: "system", content: SYSTEM(tool) }, ...messages],
+      // Request-scoped BYOK: the gateway calls Anthropic with the user's own key.
+      ...(ANTHROPIC_KEY.test(userKey) ? { providerOptions: { gateway: { byok: { anthropic: [{ apiKey: userKey }] } } } } : {}),
     }),
   });
   const data = (await res.json().catch(() => null)) as
-    | { choices?: { message?: { content?: string | null; tool_calls?: unknown[] }; finish_reason?: string }[]; error?: { message?: string } }
+    | {
+        choices?: { message?: { content?: string | null; tool_calls?: unknown[] }; finish_reason?: string }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        error?: { message?: string };
+      }
     | null;
   if (!res.ok || !data?.choices?.[0]?.message) {
     const detail = data?.error?.message ?? `HTTP ${res.status}`;
-    return json({ error: `The AI service didn't answer (${detail}).` }, 502);
+    const keyHint = userKey && (res.status === 401 || res.status === 403) ? " Your AI key was refused: check it in AI settings." : "";
+    return json({ error: `The AI service didn't answer (${detail}).${keyHint}` }, 502);
+  }
+  if (chargeFlowlab && data.usage) {
+    const pin = Number(env.AI_PRICE_IN_PER_MTOK ?? 3);
+    const pout = Number(env.AI_PRICE_OUT_PER_MTOK ?? 15);
+    const cents = (((data.usage.prompt_tokens ?? 0) * pin + (data.usage.completion_tokens ?? 0) * pout) / 1_000_000) * 100;
+    if (cents > 0) await sbRpc("flowlab_kiflow_charge", { p_project: flProject, p_key: flKey, p_cents: Math.min(500, Math.round(cents * 10000) / 10000) });
   }
   const choice = data.choices[0];
   return json({

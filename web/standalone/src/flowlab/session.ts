@@ -16,6 +16,8 @@ export interface FlowLabSession {
   ak: string;
   tool: FlowLabTool;
   prompt?: string;
+  /** The user's own AI key (BYOK), from FlowLab's AI settings; never stored here. */
+  aiKey?: string;
   /** Step index in FlowLab's list, or "all" for a full re-run. */
   step?: number | "all";
 }
@@ -42,6 +44,7 @@ export function readSession(projectId: string, loc: Location = window.location):
   if (!/\.supabase\.(co|in)$/.test(host)) throw new Error("This link doesn't come from FlowLab (unknown data address).");
   if (!/^[0-9a-f-]{36}$/i.test(projectId) || !key || !ak) throw new Error("This FlowLab link is incomplete. Open it again from FlowLab.");
   const stepRaw = q.get("step");
+  const ai = (h.get("ai") ?? "").trim();
   return {
     project: projectId,
     key,
@@ -49,6 +52,7 @@ export function readSession(projectId: string, loc: Location = window.location):
     ak,
     tool: q.get("tool") === "pcbnew" ? "pcbnew" : "eeschema",
     prompt: h.get("p") || undefined,
+    aiKey: /^(sk-ant-|vck_)[A-Za-z0-9_-]{20,}$/.test(ai) ? ai : undefined,
     step: stepRaw === "all" ? "all" : stepRaw !== null && /^\d+$/.test(stepRaw) ? Number(stepRaw) : undefined,
   };
 }

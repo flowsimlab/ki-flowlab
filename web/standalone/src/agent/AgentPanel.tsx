@@ -33,6 +33,8 @@ type Entry =
   | { kind: "approval"; id: number; title: string; summary: string; code?: string; state: "pending" | "applied" | "skipped" | "failed"; note?: string };
 
 const CODE_KEY = "kiflow.agentCode";
+const AIKEY_KEY = "kiflow.aiKey";
+const isAiKey = (k: string) => /^(sk-ant-|vck_)[A-Za-z0-9_-]{20,}$/.test(k);
 const AUTO_KEY = "kiflow.agentAutoApply";
 const MAX_STEPS = 40;
 const MAX_TOOL_RESULT = 60_000;
@@ -82,7 +84,9 @@ async function saveDocument(tool: AgentTool) {
 export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: AgentTool; readOnly: boolean }) {
   const fl = flowlabSession();
   const [open, setOpen] = React.useState(!!fl?.prompt);
-  const [code, setCode] = React.useState(() => (fl ? "flowlab" : store.get(CODE_KEY) ?? ""));
+  // The user's own AI key (BYOK): from the FlowLab link, or saved in this browser.
+  const [aiKey, setAiKey] = React.useState(() => fl?.aiKey ?? (fl ? "" : store.get(AIKEY_KEY) ?? ""));
+  const [code, setCode] = React.useState(() => (fl ? "flowlab" : store.get(CODE_KEY) ?? (store.get(AIKEY_KEY) ? "byok" : "")));
   const [codeDraft, setCodeDraft] = React.useState("");
   const [auto, setAuto] = React.useState(() => !!fl?.prompt || store.get(AUTO_KEY) === "1");
   const [entries, setEntries] = React.useState<Entry[]>([]);
@@ -267,7 +271,8 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
           method: "POST",
           headers: {
             "content-type": "application/json",
-            ...(fl ? { "x-flowlab-project": fl.project, "x-flowlab-key": fl.key } : { "x-agent-code": code }),
+            ...(fl ? { "x-flowlab-project": fl.project, "x-flowlab-key": fl.key } : code !== "byok" ? { "x-agent-code": code } : {}),
+            ...(aiKey ? { "x-ai-key": aiKey } : {}),
           },
           body: JSON.stringify({ tool, messages: trimForSend(messages.current) }),
           signal: ac.signal,
@@ -277,6 +282,11 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
           if (data.code === "ACCESS") {
             store.set(CODE_KEY, null);
             setCode("");
+          }
+          if (data.code === "AIKEY" && !fl) {
+            store.set(AIKEY_KEY, null);
+            setAiKey("");
+            if (code === "byok") setCode("");
           }
           push({ kind: "error", text: data.error ?? `The agent service failed (HTTP ${res.status}).` });
           messages.current.pop(); // drop the unanswered user turn so it can be resent
@@ -385,15 +395,24 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
             e.preventDefault();
             const c = codeDraft.trim();
             if (!c) return;
-            store.set(CODE_KEY, c);
-            setCode(c);
+            if (isAiKey(c)) {
+              store.set(AIKEY_KEY, c);
+              setAiKey(c);
+              setCode("byok");
+            } else {
+              store.set(CODE_KEY, c);
+              setCode(c);
+            }
             setCodeDraft("");
           }}
         >
           <KeyRound size={20} className="text-primary" />
           <p className="text-sm font-medium">The agent is in early access.</p>
+          <p className="text-xs text-muted-foreground">
+            Enter your access code, or use your own AI key (an Anthropic sk-ant-… or Vercel AI Gateway vck_… key). Your key stays in this browser and is sent only with agent requests.
+          </p>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            Access code
+            Access code or AI key
             <input
               type="password"
               value={codeDraft}
@@ -413,6 +432,24 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
               <p className="text-muted-foreground">
                 Tell the agent what to build or change in this {tool === "pcbnew" ? "board" : "schematic"}. Every change is one Undo step
                 {auto ? "." : ", and you approve each one before it's applied."}
+              </p>
+            )}
+            {entries.length === 0 && aiKey && (
+              <p className="text-xs text-muted-foreground">
+                Using your own AI key (…{aiKey.slice(-4)}).{" "}
+                {!fl && (
+                  <button
+                    type="button"
+                    className="underline hover:text-foreground"
+                    onClick={() => {
+                      store.set(AIKEY_KEY, null);
+                      setAiKey("");
+                      if (code === "byok") setCode("");
+                    }}
+                  >
+                    Forget it
+                  </button>
+                )}
               </p>
             )}
             {entries.map((e, i) => (
