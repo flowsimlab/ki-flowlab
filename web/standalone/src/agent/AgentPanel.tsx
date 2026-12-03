@@ -12,6 +12,7 @@ import {
 import { COMMANDS, runCommand, type CommandName } from "./commands";
 import { boardPhaseUrl, flowlabSession, reportStatus, rpc } from "@/flowlab/session";
 import { memfsFilePath } from "@/wasm/constants";
+import { buildNetlist, runSimulation, schematicSymbols, SIM_RESULT_PATH, type SimNet, type SimResult } from "@/flowlab/spice";
 import type { EditRequest } from "@/plugins/edits";
 
 /**
@@ -78,7 +79,8 @@ function editCard(edit: EditRequest) {
  * file in its in-memory file system (the save function needs a path), and the
  * text goes to FlowLab as the project's file.
  */
-async function saveDocument(tool: AgentTool) {
+/** The open document as KiCad text, serialized by the editor into a scratch file. */
+function serializeDocument(tool: AgentTool): string {
   const fl = flowlabSession();
   if (!fl?.target || !fl.slug) throw new Error("No FlowLab project is open.");
   const w = globalThis as unknown as { Module?: Record<string, unknown>; FS?: { readFile(p: string, o: { encoding: "utf8" }): string; unlink?(p: string): void } };
@@ -95,7 +97,25 @@ async function saveDocument(tool: AgentTool) {
     /* scratch file already gone */
   }
   if (!text || !text.trimStart().startsWith("(")) throw new Error("The editor returned an empty document.");
+  return text;
+}
+
+async function saveDocument(tool: AgentTool) {
+  const fl = flowlabSession()!;
+  const text = serializeDocument(tool);
   await rpc(fl, "flowlab_kiflow_save", { p_project: fl.project, p_key: fl.key, p_path: fl.target, p_content: text });
+}
+
+/** Simulate the open schematic with the FlowLab run's analysis and save the results to FlowLab. */
+async function simulateForFlowLab(analysis: string): Promise<SimResult> {
+  const fl = flowlabSession()!;
+  const text = serializeDocument("eeschema");
+  const mod = (globalThis as { Module?: { kicadSheetNets?: () => string } }).Module;
+  const nets = JSON.parse(mod?.kicadSheetNets?.() ?? "[]") as SimNet[];
+  const netlist = buildNetlist(fl.target ?? "FlowLab design", nets, schematicSymbols(text), analysis);
+  const result = await runSimulation(netlist, analysis);
+  await rpc(fl, "flowlab_kiflow_save", { p_project: fl.project, p_key: fl.key, p_path: SIM_RESULT_PATH, p_content: JSON.stringify(result) });
+  return result;
 }
 
 export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: AgentTool; readOnly: boolean }) {
@@ -351,12 +371,16 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
   }, [closeIn]);
 
   React.useEffect(() => {
-    if (!fl || (!fl.prompt && !fl.updateFirst) || !doc || flStarted.current || readOnly) return;
+    if (!fl || (!fl.prompt && !fl.updateFirst && !fl.sim) || !doc || flStarted.current || readOnly) return;
     flStarted.current = true;
     setOpen(true);
     void (async () => {
       const chained = tool === "eeschema" && fl.thenBoard;
-      await reportStatus(fl, "running", tool === "pcbnew" && fl.updateFirst ? "Ki-Flow is updating the board" : "Ki-Flow agent is working");
+      await reportStatus(
+        fl,
+        "running",
+        tool === "pcbnew" && fl.updateFirst ? "Ki-Flow is updating the board" : fl.prompt ? "Ki-Flow agent is working" : "Ki-Flow is simulating",
+      );
       let outcome: "done" | "error" | "stopped" = "done";
       if (tool === "pcbnew" && fl.updateFirst) {
         // Bring the schematic's parts and connections onto the board first.
@@ -378,6 +402,20 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
         await reportStatus(fl, "error", `Couldn't save: ${msg}`);
         return;
       }
+      let simNote = "";
+      if (tool === "eeschema" && fl.sim && outcome === "done") {
+        // Simulate what was just built; a failed simulation is reported but doesn't fail the build.
+        await reportStatus(fl, "running", "Simulating in Ki-Flow");
+        try {
+          const r = await simulateForFlowLab(fl.sim);
+          push(r.ok ? { kind: "action", text: `Simulated (${fl.sim.split("\n")[0]}); results are in FlowLab`, ok: true } : { kind: "error", text: `Simulation failed: ${r.error}` });
+          simNote = r.ok ? "; simulated" : `; simulation failed: ${r.error}`;
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          push({ kind: "error", text: `Simulation failed: ${msg}` });
+          simNote = `; simulation failed: ${msg}`;
+        }
+      }
       if (outcome === "done" && chained) {
         // Same run, next phase: the board. Reloads this tab in the PCB editor.
         await reportStatus(fl, "running", "Schematic done; now updating the board");
@@ -385,7 +423,9 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
         window.location.replace(boardPhaseUrl(fl));
         return;
       }
-      const what = tool === "pcbnew" ? (fl.prompt ? "Built in Ki-Flow (schematic and board)" : "Board updated from the schematic") : "Built in Ki-Flow";
+      const what =
+        (tool === "pcbnew" ? (fl.prompt ? "Built in Ki-Flow (schematic and board)" : "Board updated from the schematic") : fl.prompt ? "Built in Ki-Flow" : "Simulated in Ki-Flow") +
+        simNote;
       await reportStatus(
         fl,
         outcome === "done" ? "done" : "error",

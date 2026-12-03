@@ -27,6 +27,8 @@ export interface FlowLabSession {
   thenBoard?: boolean;
   /** Board run only: update the board from the schematic before the prompt. */
   updateFirst?: boolean;
+  /** Schematic run: simulate with this SPICE analysis (".tran 10u 5m") after the build, and save the results. */
+  sim?: string;
 }
 
 let current: FlowLabSession | null = null;
@@ -61,6 +63,7 @@ export function readSession(projectId: string, loc: Location = window.location):
     next: h.get("p2") || undefined,
     thenBoard: h.get("b") === "1" || !!h.get("p2"),
     updateFirst: h.get("u") === "1",
+    sim: (h.get("s") ?? "").trim().slice(0, 2000) || undefined,
     step: stepRaw === "all" ? "all" : stepRaw !== null && /^\d+$/.test(stepRaw) ? Number(stepRaw) : undefined,
   };
 }
