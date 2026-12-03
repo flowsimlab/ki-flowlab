@@ -182,8 +182,8 @@ jobs:
           AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
           AGENT_ACCESS_CODE: ${{ secrets.AGENT_ACCESS_CODE }}
           AGENT_MODEL: ${{ vars.AGENT_MODEL }}
-          FLOWLAB_SUPABASE_URL: ${{ vars.FLOWLAB_SUPABASE_URL }}
-          FLOWLAB_SUPABASE_ANON_KEY: ${{ vars.FLOWLAB_SUPABASE_ANON_KEY }}
+          FLOWLAB_SUPABASE_URL: ${{ vars.FLOWLAB_SUPABASE_URL || secrets.FLOWLAB_SUPABASE_URL }}
+          FLOWLAB_SUPABASE_ANON_KEY: ${{ vars.FLOWLAB_SUPABASE_ANON_KEY || secrets.FLOWLAB_SUPABASE_ANON_KEY }}
         run: |
           $WRANGLER_CMD pages project create "$PAGES_PROJECT" --production-branch main 2>/dev/null || true
           # Agent secrets (optional): the /api/agent function relays to the Vercel AI Gateway.
