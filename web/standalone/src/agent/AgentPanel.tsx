@@ -10,7 +10,7 @@ import {
   type PlaceFootprintArgs,
 } from "./library";
 import { COMMANDS, runCommand, type CommandName } from "./commands";
-import { flowlabSession, reportStatus, rpc } from "@/flowlab/session";
+import { boardPhaseUrl, flowlabSession, reportStatus, rpc } from "@/flowlab/session";
 import { memfsFilePath } from "@/wasm/constants";
 import type { EditRequest } from "@/plugins/edits";
 
@@ -338,22 +338,60 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
   // A prompt sent from FlowLab: run it once the document is bound, then save
   // back to FlowLab and report the outcome there.
   const flStarted = React.useRef(false);
+  // After a FlowLab run finishes cleanly, this tab closes itself (seconds left; null = staying open).
+  const [closeIn, setCloseIn] = React.useState<number | null>(null);
   React.useEffect(() => {
-    if (!fl?.prompt || !doc || flStarted.current || readOnly) return;
+    if (closeIn === null) return;
+    if (closeIn <= 0) {
+      window.close(); // allowed: FlowLab opened this tab
+      return;
+    }
+    const t = setTimeout(() => setCloseIn((n) => (n === null ? null : n - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [closeIn]);
+
+  React.useEffect(() => {
+    if (!fl || (!fl.prompt && !fl.updateFirst) || !doc || flStarted.current || readOnly) return;
     flStarted.current = true;
     setOpen(true);
     void (async () => {
-      await reportStatus(fl, "running", "Ki-Flow agent is working");
-      const outcome = await run(fl.prompt!);
+      const chained = tool === "eeschema" && fl.thenBoard;
+      await reportStatus(fl, "running", tool === "pcbnew" && fl.updateFirst ? "Ki-Flow is updating the board" : "Ki-Flow agent is working");
+      let outcome: "done" | "error" | "stopped" = "done";
+      if (tool === "pcbnew" && fl.updateFirst) {
+        // Bring the schematic's parts and connections onto the board first.
+        try {
+          await runCommand("update_pcb_from_schematic", "pcbnew", new AbortController().signal);
+          push({ kind: "action", text: "Updated the PCB from the schematic", ok: true });
+        } catch (e) {
+          push({ kind: "error", text: `Couldn't update the PCB from the schematic: ${e instanceof Error ? e.message : String(e)}` });
+          outcome = "error";
+        }
+      }
+      if (fl.prompt && outcome === "done") outcome = await run(fl.prompt);
       try {
         await saveDocument(tool);
         push({ kind: "action", text: "Saved to FlowLab", ok: true });
-        await reportStatus(fl, outcome === "done" ? "done" : "error", outcome === "done" ? "Built in Ki-Flow" : outcome === "stopped" ? "Stopped before finishing; partial result saved" : "The agent hit an error; partial result saved");
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         push({ kind: "error", text: `Couldn't save to FlowLab: ${msg}` });
         await reportStatus(fl, "error", `Couldn't save: ${msg}`);
+        return;
       }
+      if (outcome === "done" && chained) {
+        // Same run, next phase: the board. Reloads this tab in the PCB editor.
+        await reportStatus(fl, "running", "Schematic done; now updating the board");
+        push({ kind: "action", text: "Schematic done. Opening the board…", ok: true });
+        window.location.replace(boardPhaseUrl(fl));
+        return;
+      }
+      const what = tool === "pcbnew" ? (fl.prompt ? "Built in Ki-Flow (schematic and board)" : "Board updated from the schematic") : "Built in Ki-Flow";
+      await reportStatus(
+        fl,
+        outcome === "done" ? "done" : "error",
+        outcome === "done" ? what : outcome === "stopped" ? "Stopped before finishing; partial result saved" : "Ki-Flow hit an error; partial result saved",
+      );
+      if (outcome === "done") setCloseIn(6);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc]);
@@ -511,6 +549,16 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
                   </button>
                 </div>
               </form>
+            )}
+            {closeIn !== null && (
+              <div className="flex items-center justify-between gap-2 rounded border border-green-600/40 bg-green-600/10 p-2 text-xs">
+                <span>{closeIn > 0 ? `Saved to FlowLab. This tab closes in ${closeIn} s.` : "Saved to FlowLab. You can close this tab."}</span>
+                {closeIn > 0 && (
+                  <button type="button" className="underline" onClick={() => setCloseIn(null)}>
+                    Keep open
+                  </button>
+                )}
+              </div>
             )}
             {entries.map((e, i) => (
               <EntryView key={i} entry={e} onDecide={(id, ok) => approvals.current.get(id)?.(ok)} />

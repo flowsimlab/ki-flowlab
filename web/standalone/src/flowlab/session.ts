@@ -21,6 +21,12 @@ export interface FlowLabSession {
   slug?: string;
   /** Step index in FlowLab's list, or "all" for a full re-run. */
   step?: number | "all";
+  /** Schematic run only: what to do on the board afterwards, in the same tab. */
+  next?: string;
+  /** Schematic run only: afterwards, update the board from the schematic (with `next` as its prompt, if any). */
+  thenBoard?: boolean;
+  /** Board run only: update the board from the schematic before the prompt. */
+  updateFirst?: boolean;
 }
 
 let current: FlowLabSession | null = null;
@@ -52,8 +58,19 @@ export function readSession(projectId: string, loc: Location = window.location):
     ak,
     tool: q.get("tool") === "pcbnew" ? "pcbnew" : "eeschema",
     prompt: h.get("p") || undefined,
+    next: h.get("p2") || undefined,
+    thenBoard: h.get("b") === "1" || !!h.get("p2"),
+    updateFirst: h.get("u") === "1",
     step: stepRaw === "all" ? "all" : stepRaw !== null && /^\d+$/.test(stepRaw) ? Number(stepRaw) : undefined,
   };
+}
+
+/** The same FlowLab run, continued on the board: reloads this tab in the PCB editor. */
+export function boardPhaseUrl(s: FlowLabSession, loc: Location = window.location): string {
+  const q = new URLSearchParams(loc.search);
+  q.set("tool", "pcbnew");
+  const h = new URLSearchParams({ k: s.key, u: "1", ...(s.next ? { p: s.next } : {}) });
+  return `${loc.pathname}?${q}#${h}`;
 }
 
 export async function rpc<T>(s: FlowLabSession, fn: string, args: Record<string, unknown>): Promise<T> {
