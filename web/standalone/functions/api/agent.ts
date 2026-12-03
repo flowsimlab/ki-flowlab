@@ -10,8 +10,8 @@
  *   AGENT_ACCESS_CODE   required: the browser sends it as x-agent-code, so the
  *                       public site can't spend the AI budget without it
  *   AGENT_MODEL         optional, default anthropic/claude-sonnet-5.5
- *   AI_PRICE_IN_PER_MTOK / AI_PRICE_OUT_PER_MTOK  optional, $ per million tokens
- *                       charged to a FlowLab owner's AI credit (default 3 / 15)
+ *   AI_PRICE_IN_PER_MTOK / AI_PRICE_OUT_PER_MTOK  optional fallback, $ per million
+ *                       tokens, used only when the gateway's own cost can't be read (default 3 / 15)
  *
  * Who pays:
  *   - x-ai-key (the user's own key, never stored): an Anthropic key runs through our
@@ -228,7 +228,7 @@ const TOOLS = (tool: "pcbnew" | "eeschema") => [
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-export const onRequestPost = async (ctx: { request: Request; env: Env }): Promise<Response> => {
+export const onRequestPost = async (ctx: { request: Request; env: Env; waitUntil?: (p: Promise<unknown>) => void }): Promise<Response> => {
   const { request, env } = ctx;
   const userKey = (request.headers.get("x-ai-key") ?? "").trim();
   if (userKey && !ANTHROPIC_KEY.test(userKey) && !GATEWAY_KEY.test(userKey)) {
@@ -296,6 +296,7 @@ export const onRequestPost = async (ctx: { request: Request; env: Env }): Promis
   });
   const data = (await res.json().catch(() => null)) as
     | {
+        id?: string;
         choices?: { message?: { content?: string | null; tool_calls?: unknown[] }; finish_reason?: string }[];
         usage?: { prompt_tokens?: number; completion_tokens?: number };
         error?: { message?: string };
@@ -306,11 +307,33 @@ export const onRequestPost = async (ctx: { request: Request; env: Env }): Promis
     const keyHint = userKey && (res.status === 401 || res.status === 403) ? " Your AI key was refused: check it in AI settings." : "";
     return json({ error: `The AI service didn't answer (${detail}).${keyHint}` }, 502);
   }
-  if (chargeFlowlab && data.usage) {
-    const pin = Number(env.AI_PRICE_IN_PER_MTOK ?? 3);
-    const pout = Number(env.AI_PRICE_OUT_PER_MTOK ?? 15);
-    const cents = (((data.usage.prompt_tokens ?? 0) * pin + (data.usage.completion_tokens ?? 0) * pout) / 1_000_000) * 100;
-    if (cents > 0) await sbRpc("flowlab_kiflow_charge", { p_project: flProject, p_key: flKey, p_cents: Math.min(500, Math.round(cents * 10000) / 10000) });
+  if (chargeFlowlab) {
+    // Charge what the AI Gateway itself billed for this generation (GET /v1/generation, total_cost in USD).
+    // Usage is recorded asynchronously, so look it up after answering; fall back to a token estimate.
+    const estimate = () => {
+      const pin = Number(env.AI_PRICE_IN_PER_MTOK ?? 3);
+      const pout = Number(env.AI_PRICE_OUT_PER_MTOK ?? 15);
+      return (((data.usage?.prompt_tokens ?? 0) * pin + (data.usage?.completion_tokens ?? 0) * pout) / 1_000_000) * 100;
+    };
+    const charge = async () => {
+      let cents: number | null = null;
+      if (data.id && env.AI_GATEWAY_API_KEY) {
+        for (let i = 0; i < 8 && cents === null; i++) {
+          await new Promise((r) => setTimeout(r, 2500));
+          const g = await fetch(`https://ai-gateway.vercel.sh/v1/generation?id=${encodeURIComponent(data.id)}`, {
+            headers: { authorization: `Bearer ${env.AI_GATEWAY_API_KEY}` },
+          }).catch(() => null);
+          if (!g?.ok) continue;
+          const info = (await g.json().catch(() => null)) as { data?: { total_cost?: number | string }; total_cost?: number | string } | null;
+          const usd = Number(info?.data?.total_cost ?? info?.total_cost);
+          if (Number.isFinite(usd) && usd >= 0) cents = usd * 100;
+        }
+      }
+      if (cents === null) cents = estimate();
+      if (cents > 0) await sbRpc("flowlab_kiflow_charge", { p_project: flProject, p_key: flKey, p_cents: Math.min(500, Math.round(cents * 10000) / 10000) });
+    };
+    if (ctx.waitUntil) ctx.waitUntil(charge());
+    else await charge();
   }
   const choice = data.choices[0];
   return json({
