@@ -9,9 +9,9 @@
  *   AI_GATEWAY_API_KEY  required
  *   AGENT_ACCESS_CODE   required: the browser sends it as x-agent-code, so the
  *                       public site can't spend the AI budget without it
- *   AGENT_MODEL         optional, default anthropic/claude-sonnet-5.5
+ *   AGENT_MODEL         optional, default anthropic/claude-opus-5.5
  *   AI_PRICE_IN_PER_MTOK / AI_PRICE_OUT_PER_MTOK  optional fallback, $ per million
- *                       tokens, used only when the gateway's own cost can't be read (default 3 / 15)
+ *                       tokens, used only when the gateway's own cost can't be read (default 4 / 20, Claude Opus 5.5)
  *
  * Who pays:
  *   - x-ai-key (the user's own key, never stored): an Anthropic key runs through our
@@ -281,7 +281,7 @@ export const onRequestPost = async (ctx: { request: Request; env: Env; waitUntil
   const messages = (body.messages ?? []).filter((m) => m && (m.role === "user" || m.role === "assistant" || m.role === "tool"));
   if (!messages.length || messages.length > MAX_MESSAGES) return json({ error: "This conversation is too long. Start a new one." }, 400);
 
-  const model = env.AGENT_MODEL || "anthropic/claude-sonnet-5.5";
+  const model = env.AGENT_MODEL || "anthropic/claude-opus-5.5";
   const res = await fetch(GATEWAY, {
     method: "POST",
     headers: { authorization: `Bearer ${ownGateway ? userKey : env.AI_GATEWAY_API_KEY}`, "content-type": "application/json" },
@@ -311,8 +311,8 @@ export const onRequestPost = async (ctx: { request: Request; env: Env; waitUntil
     // Charge what the AI Gateway itself billed for this generation (GET /v1/generation, total_cost in USD).
     // Usage is recorded asynchronously, so look it up after answering; fall back to a token estimate.
     const estimate = () => {
-      const pin = Number(env.AI_PRICE_IN_PER_MTOK ?? 3);
-      const pout = Number(env.AI_PRICE_OUT_PER_MTOK ?? 15);
+      const pin = Number(env.AI_PRICE_IN_PER_MTOK ?? 4);
+      const pout = Number(env.AI_PRICE_OUT_PER_MTOK ?? 20);
       return (((data.usage?.prompt_tokens ?? 0) * pin + (data.usage?.completion_tokens ?? 0) * pout) / 1_000_000) * 100;
     };
     const charge = async () => {
