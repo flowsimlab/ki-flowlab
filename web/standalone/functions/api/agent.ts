@@ -230,13 +230,9 @@ const json = (body: unknown, status = 200) =>
 
 export const onRequestPost = async (ctx: { request: Request; env: Env; waitUntil?: (p: Promise<unknown>) => void }): Promise<Response> => {
   const { request, env } = ctx;
-  const userKey = (request.headers.get("x-ai-key") ?? "").trim();
+  let userKey = (request.headers.get("x-ai-key") ?? "").trim();
   if (userKey && !ANTHROPIC_KEY.test(userKey) && !GATEWAY_KEY.test(userKey)) {
     return json({ error: "That AI key isn't one Ki-Flow can use: paste an Anthropic key (sk-ant-…) or a Vercel AI Gateway key (vck_…).", code: "AIKEY" }, 400);
-  }
-  const ownGateway = GATEWAY_KEY.test(userKey);
-  if (!env.AI_GATEWAY_API_KEY && !ownGateway) {
-    return json({ error: "The Ki-Flow agent isn't set up on this site yet (missing AI_GATEWAY_API_KEY)." }, 503);
   }
   const flProject = request.headers.get("x-flowlab-project");
   const flKey = request.headers.get("x-flowlab-key");
@@ -260,6 +256,12 @@ export const onRequestPost = async (ctx: { request: Request; env: Env; waitUntil
     const ok = r?.ok ? ((await r.json().catch(() => false)) as boolean) : false;
     if (ok !== true) return json({ error: "The FlowLab link has expired or reached this hour's limit. Open the project from FlowLab again.", code: "FLOWLAB" }, 401);
     if (!userKey) {
+      // One key for everything: the AI key the project owner saved on their FlowSimLab account.
+      const k = await sbRpc("flowlab_kiflow_ai_key", { p_project: flProject, p_key: flKey });
+      const saved = k?.ok ? ((await k.json().catch(() => null)) as string | null) : null;
+      if (typeof saved === "string" && (ANTHROPIC_KEY.test(saved) || GATEWAY_KEY.test(saved))) userKey = saved;
+    }
+    if (!userKey) {
       const c = await sbRpc("flowlab_kiflow_credit", { p_project: flProject, p_key: flKey });
       if (!c?.ok) return json({ error: "FlowLab's AI credit isn't set up yet (run supabase-pricing.sql), or add your own AI key in FlowLab's AI settings." }, 503);
       const balance = Number(await c.json().catch(() => 0));
@@ -271,6 +273,10 @@ export const onRequestPost = async (ctx: { request: Request; env: Env; waitUntil
     if (request.headers.get("x-agent-code") !== env.AGENT_ACCESS_CODE) {
       return json({ error: "Wrong or missing access code.", code: "ACCESS" }, 401);
     }
+  }
+  const ownGateway = GATEWAY_KEY.test(userKey);
+  if (!env.AI_GATEWAY_API_KEY && !ownGateway) {
+    return json({ error: "The Ki-Flow agent isn't set up on this site yet (missing AI_GATEWAY_API_KEY)." }, 503);
   }
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES) return json({ error: "This conversation is too long. Start a new one." }, 413);
