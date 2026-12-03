@@ -15,6 +15,9 @@
 interface Env {
   AI_GATEWAY_API_KEY?: string;
   AGENT_ACCESS_CODE?: string;
+  /** FlowLab runs: the project key is checked (and rate-limited) by FlowLab's Supabase. */
+  FLOWLAB_SUPABASE_URL?: string;
+  FLOWLAB_SUPABASE_ANON_KEY?: string;
   AGENT_MODEL?: string;
 }
 
@@ -214,11 +217,27 @@ const json = (body: unknown, status = 200) =>
 
 export const onRequestPost = async (ctx: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = ctx;
-  if (!env.AI_GATEWAY_API_KEY || !env.AGENT_ACCESS_CODE) {
-    return json({ error: "The Ki-Flow agent isn't set up on this site yet (missing AI_GATEWAY_API_KEY or AGENT_ACCESS_CODE)." }, 503);
+  if (!env.AI_GATEWAY_API_KEY) {
+    return json({ error: "The Ki-Flow agent isn't set up on this site yet (missing AI_GATEWAY_API_KEY)." }, 503);
   }
-  if (request.headers.get("x-agent-code") !== env.AGENT_ACCESS_CODE) {
-    return json({ error: "Wrong or missing access code.", code: "ACCESS" }, 401);
+  const flProject = request.headers.get("x-flowlab-project");
+  const flKey = request.headers.get("x-flowlab-key");
+  if (flProject && flKey) {
+    if (!env.FLOWLAB_SUPABASE_URL || !env.FLOWLAB_SUPABASE_ANON_KEY) {
+      return json({ error: "This Ki-Flow site isn't linked to FlowLab yet (missing FLOWLAB_SUPABASE_URL / FLOWLAB_SUPABASE_ANON_KEY)." }, 503);
+    }
+    const r = await fetch(`${env.FLOWLAB_SUPABASE_URL.replace(/\/+$/, "")}/rest/v1/rpc/flowlab_kiflow_agent_check`, {
+      method: "POST",
+      headers: { apikey: env.FLOWLAB_SUPABASE_ANON_KEY, Authorization: `Bearer ${env.FLOWLAB_SUPABASE_ANON_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ p_project: flProject, p_key: flKey }),
+    }).catch(() => null);
+    const ok = r?.ok ? ((await r.json().catch(() => false)) as boolean) : false;
+    if (ok !== true) return json({ error: "The FlowLab link has expired or reached this hour's limit. Open the project from FlowLab again.", code: "FLOWLAB" }, 401);
+  } else {
+    if (!env.AGENT_ACCESS_CODE) return json({ error: "The Ki-Flow agent isn't set up on this site yet (missing AGENT_ACCESS_CODE)." }, 503);
+    if (request.headers.get("x-agent-code") !== env.AGENT_ACCESS_CODE) {
+      return json({ error: "Wrong or missing access code.", code: "ACCESS" }, 401);
+    }
   }
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES) return json({ error: "This conversation is too long. Start a new one." }, 413);

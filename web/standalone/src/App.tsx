@@ -4,6 +4,7 @@ import { VersionBadge } from "@/components/VersionBadge";
 import { useChromeHidden } from "@/lib/chrome-visibility";
 import { APP_URL } from "@/lib/config";
 import { redirectTargetFor } from "@/lib/redirect";
+import { FlowLabPage } from "@/pages/FlowLabPage";
 import { HomePage } from "@/pages/HomePage";
 import { LibToolPage } from "@/pages/LibToolPage";
 import { ProjectView } from "@/pages/ProjectView";
@@ -24,6 +25,8 @@ export default function App() {
     <>
       <Routes>
         <Route path="/" element={<HomePage />} />
+        {/* A FlowLab (flowsimlab.com) project: files and saves go to FlowLab. */}
+        <Route path="/flowlab/:id" element={<FlowLabPage />} />
         {/* scope/kind/name grammar (see @pcbjam/shared routes.ts). The tool is
             inferred from the file (or lib kind); `-/:tool` boots a fileless tool. */}
         <Route path="/:scope/projects/:name" element={<ProjectView />} />

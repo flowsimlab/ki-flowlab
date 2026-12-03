@@ -10,6 +10,7 @@ import {
   type PlaceFootprintArgs,
 } from "./library";
 import { COMMANDS, runCommand, type CommandName } from "./commands";
+import { flowlabSession, reportStatus } from "@/flowlab/session";
 import type { EditRequest } from "@/plugins/edits";
 
 /**
@@ -69,11 +70,21 @@ function editCard(edit: EditRequest) {
   };
 }
 
+/** Save the open document through the editor (its save hook forwards the bytes to the project's store). */
+async function saveDocument(tool: AgentTool) {
+  const mod = (globalThis as { Module?: Record<string, unknown> }).Module;
+  const fn = (tool === "pcbnew" ? mod?.kicadSaveBoard : mod?.kicadSaveSchematic) as (() => unknown) | undefined;
+  if (typeof fn !== "function") throw new Error("This editor build can't save from the agent.");
+  fn();
+  await new Promise((r) => setTimeout(r, 2500)); // the save hook uploads asynchronously
+}
+
 export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: AgentTool; readOnly: boolean }) {
-  const [open, setOpen] = React.useState(false);
-  const [code, setCode] = React.useState(() => store.get(CODE_KEY) ?? "");
+  const fl = flowlabSession();
+  const [open, setOpen] = React.useState(!!fl?.prompt);
+  const [code, setCode] = React.useState(() => (fl ? "flowlab" : store.get(CODE_KEY) ?? ""));
   const [codeDraft, setCodeDraft] = React.useState("");
-  const [auto, setAuto] = React.useState(() => store.get(AUTO_KEY) === "1");
+  const [auto, setAuto] = React.useState(() => !!fl?.prompt || store.get(AUTO_KEY) === "1");
   const [entries, setEntries] = React.useState<Entry[]>([]);
   const [busy, setBusy] = React.useState(false);
   const [text, setText] = React.useState("");
@@ -243,7 +254,7 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
     }
   }
 
-  async function run(userText: string) {
+  async function run(userText: string): Promise<"done" | "error" | "stopped"> {
     const ac = new AbortController();
     abort.current = ac;
     setBusy(true);
@@ -251,10 +262,13 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
     push({ kind: "user", text: userText });
     try {
       for (let step = 0; step < MAX_STEPS; step++) {
-        if (ac.signal.aborted) return;
+        if (ac.signal.aborted) return "stopped";
         const res = await fetch("/api/agent", {
           method: "POST",
-          headers: { "content-type": "application/json", "x-agent-code": code },
+          headers: {
+            "content-type": "application/json",
+            ...(fl ? { "x-flowlab-project": fl.project, "x-flowlab-key": fl.key } : { "x-agent-code": code }),
+          },
           body: JSON.stringify({ tool, messages: trimForSend(messages.current) }),
           signal: ac.signal,
         });
@@ -266,12 +280,12 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
           }
           push({ kind: "error", text: data.error ?? `The agent service failed (HTTP ${res.status}).` });
           messages.current.pop(); // drop the unanswered user turn so it can be resent
-          return;
+          return "error";
         }
         const m = data.message;
         messages.current.push({ role: "assistant", content: m.content ?? null, ...(m.tool_calls?.length ? { tool_calls: m.tool_calls } : {}) });
         if (m.content) push({ kind: "assistant", text: m.content });
-        if (!m.tool_calls?.length) return;
+        if (!m.tool_calls?.length) return "done";
         for (const call of m.tool_calls) {
           const result = ac.signal.aborted ? { status: "cancelled" } : await execTool(call, ac.signal);
           let content = JSON.stringify(result);
@@ -280,13 +294,38 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
         }
       }
       push({ kind: "error", text: `Stopped after ${MAX_STEPS} steps. Say "continue" to let it keep going.` });
+      return "stopped";
     } catch (e) {
       if (!ac.signal.aborted) push({ kind: "error", text: e instanceof Error ? e.message : String(e) });
+      return ac.signal.aborted ? "stopped" : "error";
     } finally {
       if (abort.current === ac) abort.current = null;
       setBusy(false);
     }
   }
+
+  // A prompt sent from FlowLab: run it once the document is bound, then save
+  // back to FlowLab and report the outcome there.
+  const flStarted = React.useRef(false);
+  React.useEffect(() => {
+    if (!fl?.prompt || !doc || flStarted.current || readOnly) return;
+    flStarted.current = true;
+    setOpen(true);
+    void (async () => {
+      await reportStatus(fl, "running", "Ki-Flow agent is working");
+      const outcome = await run(fl.prompt!);
+      try {
+        await saveDocument(tool);
+        push({ kind: "action", text: "Saved to FlowLab", ok: true });
+        await reportStatus(fl, outcome === "done" ? "done" : "error", outcome === "done" ? "Built in Ki-Flow" : outcome === "stopped" ? "Stopped before finishing; partial result saved" : "The agent hit an error; partial result saved");
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        push({ kind: "error", text: `Couldn't save to FlowLab: ${msg}` });
+        await reportStatus(fl, "error", `Couldn't save: ${msg}`);
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc]);
 
   const stop = () => {
     abort.current?.abort();
