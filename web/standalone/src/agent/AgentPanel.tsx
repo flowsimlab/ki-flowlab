@@ -392,7 +392,39 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
           outcome = "error";
         }
       }
-      if (fl.prompt && outcome === "done") outcome = await run(fl.prompt);
+      let builtNote = "";
+      if (fl.prompt && outcome === "done") {
+        // Unattended: nobody is there to answer questions, so the agent must build, not ask.
+        const snapshot = () => {
+          try {
+            return serializeDocument(tool);
+          } catch {
+            return null;
+          }
+        };
+        const before = snapshot();
+        outcome = await run(
+          `${fl.prompt}\n\n(This FlowLab run is unattended: don't ask questions or wait for a reply. Make sensible choices, build it now with your tools, then summarise.)`,
+        );
+        let after = snapshot();
+        if (outcome === "done" && before !== null && after === before) {
+          push({ kind: "action", text: "Nothing changed yet; asking the agent to build it now", ok: true });
+          outcome = await run("You haven't changed the document yet. Build what was asked now, using your tools (add parts, wire them, then check). Don't ask questions.");
+          after = snapshot();
+        }
+        const last = [...messages.current].reverse().find((m) => m.role === "assistant" && m.content)?.content?.trim() ?? "";
+        if (outcome === "done" && before !== null && after === before) {
+          const why = `The agent finished without changing the ${tool === "pcbnew" ? "board" : "schematic"}.${last ? ` It said: ${last.slice(0, 400)}` : ""}`;
+          push({ kind: "error", text: why });
+          await reportStatus(fl, "error", why);
+          return; // keep this tab open so the conversation can be read
+        }
+        if (after && tool === "eeschema") {
+          const n = schematicSymbols(after).length;
+          builtNote = `: ${n} part${n === 1 ? "" : "s"} in the schematic`;
+        }
+        if (last) builtNote += `. ${last.replace(/\s+/g, " ").slice(0, 300)}`;
+      }
       try {
         await saveDocument(tool);
         push({ kind: "action", text: "Saved to FlowLab", ok: true });
@@ -425,6 +457,7 @@ export function AgentPanel({ doc, tool, readOnly }: { doc: Y.Doc | null; tool: A
       }
       const what =
         (tool === "pcbnew" ? (fl.prompt ? "Built in Ki-Flow (schematic and board)" : "Board updated from the schematic") : fl.prompt ? "Built in Ki-Flow" : "Simulated in Ki-Flow") +
+        builtNote +
         simNote;
       await reportStatus(
         fl,
